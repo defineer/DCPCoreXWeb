@@ -1,5 +1,11 @@
 # CoreService live verification
 
+## AIFramework repair verification status on 29 November 2026
+
+Static configuration checks place AIFramework on port 9170 in the service settings, launch profiles, Vite and React NGINX proxy. Earlier signed-in checks covered the AI Framework Dashboard, AI Provider Dashboard and Command Activity search. Their recorded ports and outcomes describe those earlier runs.
+
+Current signed-in browser reads on port 9170 are pending. The internal bearer Text command, provider dispatch, accounting, diagnostics and event delivery require backend verification. Protected activity details remain under ReleaseTODO B12 and R6.
+
 ## Home summary and redacted detail review on 28 November 2026
 
 ### Home checks

@@ -9,12 +9,12 @@ http {
 
     map $uri $api_upstream {
         default @UPSTREAM@;
-        ~^/api/(servicemanagement|cacheservice|queueservice|memorytableservice)/ http://127.0.0.1:9500;
+        ~^/api/(servicemanagement|cacheservice|queueservice|memorytableservice)/ http://127.0.0.1:9150;
         ~^/api/workflow/ http://127.0.0.1:9120;
         ~^/api/jsonobject/ http://127.0.0.1:9130;
-        ~^/api/report/ http://127.0.0.1:9650;
-        ~^/api/agent/ http://127.0.0.1:9800;
-        ~^/api/aiframework/ http://127.0.0.1:9920;
+        ~^/api/report/ http://127.0.0.1:9140;
+        ~^/api/agent/ http://127.0.0.1:9180;
+        ~^/api/aiframework/ http://127.0.0.1:9170;
     }
 
     server {

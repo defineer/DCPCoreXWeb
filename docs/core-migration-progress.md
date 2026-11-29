@@ -1,5 +1,9 @@
 # Core module migration progress
 
+## AIFramework repair follow-up on 29 November 2026
+
+The service ownership table reflects the current upstream configuration. AIFramework uses port 9170. Earlier signed-in dashboard and Command Activity checks are recorded in the [live verification log](core-live-verification.md#aiframework-repair-verification-status-on-29-november-2026). A current signed-in run is pending before closing AIFrameworkTODO R10. Protected activity details remain under ReleaseTODO B12 and R6.
+
 ## Blazor and React interaction audit on 28 November 2026
 
 The static inventory compared 67 in-scope Razor components across the feature groups below. The 31 Core route paths match exactly. The other 36 components map to dialogs, editors, or controls in those flows. The review also checked shared sign-in and account routes, application navigation, and the Blazor toolbar, modal, grid and Documents behavior. It compared Razor fields, grid columns and code-behind action handlers with React entry points and inspected owner contracts for the changes below. The [live verification log](core-live-verification.md) records runtime coverage separately.
@@ -65,10 +69,10 @@ The eleven additional pages use the canonical `/api/<service>/<operation>` paths
 | CoreService | 9100 |
 | Workflow | 9120 |
 | JSON Object | 9130 |
-| Data Management | 9500 |
-| Report | 9650 |
-| Agent | 9800 |
-| AIFramework | 9920 |
+| Data Management | 9150 |
+| Report | 9140 |
+| Agent | 9180 |
+| AIFramework | 9170 |
 
 The SQL Client lists approved names from `BrowserReport:ConnectionKeys` in Report Service. Each key must resolve to a Report connection with the intended database-level privileges. The independent services now use their existing ServiceUser JWT to authenticate to CoreService's private session validator. They execute each permitted operation under the signed-in user's identity.
 
