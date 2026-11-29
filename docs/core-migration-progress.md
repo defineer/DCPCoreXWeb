@@ -1,8 +1,12 @@
 # Core module migration progress
 
+## Browser session time zone on 29 November 2026
+
+CoreService projects an IANA time zone on browser sign-in and session restoration. A successful browser My Preferences save applies the confirmed time zone to the session and returns its IANA ID for React. The preferences form continues to load and submit the stored ID. React accepts equivalent IANA aliases during sign-in.
+
 ## AIFramework repair follow-up on 29 November 2026
 
-The service ownership table reflects the current upstream configuration. AIFramework uses port 9170. Earlier signed-in dashboard and Command Activity checks are recorded in the [live verification log](core-live-verification.md#aiframework-repair-verification-status-on-29-november-2026). A current signed-in run is pending before closing AIFrameworkTODO R10. Protected activity details remain under ReleaseTODO B12 and R6.
+The service ownership table reflects the current upstream configuration. AIFramework uses port 9170. Earlier signed-in dashboard and Command Activity checks are recorded in the [live verification log](core-live-verification.md#aiframework-repair-verification-status-on-29-november-2026). The current signed-in read retest passed for both dashboards and Command Activity search on the 9170 upstream. The authenticated backend Text response and successful-call accounting also passed. AIFrameworkTODO R10 remains open for live event delivery because both AI event definitions were inactive in Development. ReleaseTODO B12 tracks the protected activity response and server-side redaction.
 
 ## Blazor and React interaction audit on 28 November 2026
 
@@ -21,7 +25,7 @@ The static inventory compared 67 in-scope Razor components across the feature gr
 | Severity | Case | Current evidence or dependency |
 | --- | --- | --- |
 | High | Read-only editor requests | CoreService's Asset, Customer, Event, Licence and Customer Licence detail handlers now accept the Edit grant independently of Save. They retain the editor page grant, tenant scope and applicable parent checks. The Debug build and five browser fixtures passed. Signed-in verification with the limited grant set is tracked in the live verification log. |
-| High | Protected detail views | ReleaseTODO B12 requires Configuration, Event, and AIFramework to approve their field lists and record scopes. The inspected owner requirements defer those decisions. R6 still depends on those approvals, owner-side redaction and HTTPS staging verification. The current screens use metadata and Configuration's write-only replacement contract. |
+| High | Protected detail responses | ReleaseTODO B12 remains a backend item for owner approval of field lists and record scopes and server-side redaction. React retains the current metadata screens and Configuration's write-only replacement contract. |
 | Medium | Configured workflows and SQL | Workflow Open needs populated owner work items with supported destinations and valid record context. The last live Report check returned no configured browser connection. Both need owner-backed verification with suitable data. |
 | Medium | Optional applications | The prior signed-in audit found that AI Data Analytics and Collaboration led to Home with an empty sidebar. Their routes are outside the approved non-CMS Core migration. Confirm which application choices should appear for these deployments. |
 
@@ -34,7 +38,7 @@ The legacy inventory contains 67 non-CMS Razor components, including 31 routed p
 ## Backlog status
 
 - **Event Records full filtered export is complete in code.** The export uses the current filters and the signed-in tenant's paged results. A Chrome fixture verified export across multiple API pages. Signed-in service verification remains open.
-- **Redacted AI Command Activity detail remains open in ReleaseTODO.** Backend B12 covers the approved AIFramework response for command, parameter, and error fields. ReactApp R6 covers rendering and HTTPS staging verification. Current detail shows metadata, usage, and costs.
+- **Backend redaction remains open under ReleaseTODO B12.** It covers Configuration, Event, and AIFramework responses. The React activity detail shows metadata, usage, and costs.
 - The other in-scope code transformation items are closed. The live verification log tracks signed-in checks. ReleaseTODO tracks production gates and the explicitly deferred protected payload views.
 
 ## Component inventory
@@ -95,7 +99,7 @@ The SQL Client lists approved names from `BrowserReport:ConnectionKeys` in Repor
 ## Route and action comparison on 27 November 2026
 
 - Inventoried all 67 in-scope Razor components and matched all 31 routed paths against the React route table. Compared declared page actions and legacy export handlers with the React implementations. This static comparison did not verify every field, state, or interaction.
-- Restored Configuration value-version Delete with confirmation, an element- and customer-scoped browser endpoint, and the existing Configuration soft delete. The Versions list continues to return metadata. Protected detail is deferred to ReleaseTODO items R6 and B12.
+- Restored Configuration value-version Delete with confirmation, an element- and customer-scoped browser endpoint, and the existing Configuration soft delete. The Versions list continues to return metadata. ReleaseTODO B12 tracks backend approval and redaction for protected detail.
 - Restored exports for Configuration version metadata, Customers, Licences, Customer Licences, Access Models, Roles, Workgroups, their membership lists, Queue Items, and Runtime Table Rows. Event Records can now export all filtered records through the existing tenant-scoped paged reads. The browser abandons the export if the total changes or the collected rows contain duplicate keys.
 - Restored the AI activity detail's input and output unit prices using the existing metadata response.
 - TypeScript, lint for the changed files, the React production build, 18 unit tests, and 85 Chrome fixtures passed. The CoreService deletion endpoint was reviewed in source. A backend build and signed-in owner verification remain open.

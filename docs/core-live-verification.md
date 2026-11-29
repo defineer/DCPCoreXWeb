@@ -1,10 +1,14 @@
 # CoreService live verification
 
+## Browser session time zone checks on 29 November 2026
+
+The React production build, TypeScript, lint and 18 unit tests passed. Two Chrome fixtures passed using mocked CoreService responses. Sign-in with a UTC alias completed without a warning. My Preferences submitted `Turkey Standard Time`, kept that value in the form and applied `Europe/Istanbul` to the session. Home displayed 12:00 UTC as 3:00 PM. CoreService source review covered the sign-in, session restore and save responses. A CoreService build and signed-in verification against the owning service remain open.
+
 ## AIFramework repair verification status on 29 November 2026
 
 Static configuration checks place AIFramework on port 9170 in the service settings, launch profiles, Vite and React NGINX proxy. Earlier signed-in checks covered the AI Framework Dashboard, AI Provider Dashboard and Command Activity search. Their recorded ports and outcomes describe those earlier runs.
 
-Current signed-in browser reads on port 9170 are pending. The internal bearer Text command, provider dispatch, accounting, diagnostics and event delivery require backend verification. Protected activity details remain under ReleaseTODO B12 and R6.
+The current signed-in Vite retest on port 5174 reached AIFramework on port 9170. The AI Framework Dashboard and AI Provider Dashboard rendered their empty states, and Command Activity rendered its filters and completed a search. The service logged 15 HTTP 200 responses across dashboard reads, activity lookups and search. Initial canceled reads returned HTTP 499 before the successful completions. The anonymous Text POST returned HTTP 401. The subsequent native bearer Text test returned HTTP 200 and a JSON string containing the requested SELECT projection. No SQL was executed. Read-only PostgreSQL checks matched activity 1, the period counters and provider capacity at 15 input and 12 output tokens. The captured host log omitted the fixture phrase. Both AI event definitions were inactive in local Development, and no matching event record was stored. R10 stays open for live delivery verification. ReleaseTODO B12 tracks the protected activity response and server-side redaction.
 
 ## Home summary and redacted detail review on 28 November 2026
 
@@ -14,7 +18,7 @@ The CoreService Debug build passed with zero warnings or errors. React productio
 
 ### Protected detail review
 
-ReleaseTODO B12 and R6 remain open. No approved field list or record-scope contract for the protected projections was found in the owner requirements or the release record. B12 requires three owner approvals before extending the browser responses. No changes to the protected projections or HTTPS staging claims were made in this pass.
+ReleaseTODO B12 remains open for the backend. The owner requirements and release record still await approved field lists and record scopes. React keeps the existing metadata views.
 
 ## CoreService Edit without Save retest on 28 November 2026
 
@@ -201,7 +205,7 @@ After sign-in through React on port 5174, User Edit opened Documents and Refresh
 
 No live service checks were run for the changes from this comparison. Chrome fixtures verified that Customer List CSV contains the signed-in tenant's rows, Event Records CSV spans multiple API result pages with the same filters, and Configuration version Delete submits the selected version and element IDs after confirmation, then refreshes the list. The fixture mocked CoreService. The scoped Configuration deletion endpoint and the new exports still need signed-in owner verification.
 
-Protected payload views for Configuration, Event Records, and AI Command Activity are deferred to ReleaseTODO items R6 and B12. No protected content was added to the browser responses in this pass.
+Backend work for protected payload responses remains in ReleaseTODO B12. No protected content was added to the browser responses in this pass.
 
 The follow-up Chrome fixtures verified new Customer creation, the administrator status and retry dialog, Configuration version New and Edit without protected content in the request, and confirmation and submission of equivalent-grant cleanup. Each workflow was exercised in mobile portrait, short landscape, tablet, and desktop. The fixtures mocked owner responses. CoreService and Data Management compiled in Debug. Signed-in provisioning, Configuration version writes, and authorization and persistence for grant cleanup still need live verification.
 

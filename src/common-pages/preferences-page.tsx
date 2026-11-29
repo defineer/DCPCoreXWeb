@@ -84,9 +84,9 @@ function PreferencesForm({ preferences }: { preferences: WebUserPreferenceView }
         const upload = photoSelection ? selected : undefined;
         const photo = upload && !values.photo ? values.userId + '_photo.' + upload.name.split('.').at(-1) : values.photo;
         const saved = { ...values, photo };
-        await savePreferences(http, saved, upload);
+        const timeZone = await savePreferences(http, saved, upload);
         workspace.setPreferences(saved);
-        applyPresentation(saved);
+        applyPresentation({ ...saved, timeZone });
         toast.success(t('Common.Saved'));
         return { ...saved, photoSelection: '' };
       }, failure => toast.error(error(failure, true)));

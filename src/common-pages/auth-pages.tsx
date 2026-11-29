@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { KeyRound } from 'lucide-react';
 import { useSession, isOtpChallenge, LoginChallengeFailure, safeReturnPath } from '@/app/session';
 import { changePassword } from '@/app/workspace-api';
-import { useGlobalization } from '@/shared/globalization';
+import { equivalentTimeZones, useGlobalization } from '@/shared/globalization';
 import { Button, Field, Modal, Panel } from '@/shared/ui/primitives';
 import { useDialogManager } from '@/shared/ui/dialog-manager';
 import { Page, StatusPanel } from '@/shared/ui/page';
@@ -51,7 +51,7 @@ export function LoginPage() {
       setValues({ userName: '', password: '', otpCode: '' });
       setOtp(false);
       const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      if (!session.isLimitedSession && browserTimeZone && session.timeZone && session.timeZone !== browserTimeZone) {
+      if (!session.isLimitedSession && browserTimeZone && session.timeZone && !equivalentTimeZones(session.timeZone, browserTimeZone)) {
         const keepDestination = await dialog({ message: t('Auth.TimeZone') });
         if (!keepDestination) { await navigate('/mypreferences', { replace: true }); return; }
       }

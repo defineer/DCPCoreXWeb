@@ -144,6 +144,7 @@ const ownerResponses: Record<string, unknown> = {
 
 async function mockApi(page: Page, options: {
   authenticated?: boolean; denied?: boolean; top?: boolean; limited?: boolean;
+  sessionTimeZone?: string;
   excludedGrants?: string[]; saveAndClose?: boolean; accessConflict?: boolean;
   customerId?: number;
   accessModelDialog?: boolean;
@@ -157,6 +158,7 @@ async function mockApi(page: Page, options: {
   ownerPages?: boolean;
 } = {}) {
   const customerId = options.customerId ?? signedIn.customerId;
+  const sessionTimeZone = options.sessionTimeZone ?? signedIn.timeZone;
   let authenticated = options.authenticated ?? true;
   let limited = options.limited ?? false;
   let saves = 0;
@@ -241,13 +243,13 @@ async function mockApi(page: Page, options: {
     }
     switch (path) {
       case '/api/session':
-        return authenticated ? reply({ ...signedIn, customerId, isLimitedSession: limited })
+        return authenticated ? reply({ ...signedIn, customerId, timeZone: sessionTimeZone, isLimitedSession: limited })
           : reply({ challenge: { csrfToken: 'fixture-prelogin', expiresAtUtc: future } }, 401);
       case '/api/session/login':
         if (request.headers()['x-dcp-csrf'] !== 'fixture-prelogin') return reply({}, 403);
         if (request.postDataJSON().otpCode !== '123456') return reply({ errorCode: 'OTP_REQUIRED', receiveTimeAsSeconds: 120 }, 428);
         authenticated = true;
-        return reply({ ...signedIn, customerId, isLimitedSession: limited });
+        return reply({ ...signedIn, customerId, timeZone: sessionTimeZone, isLimitedSession: limited });
       case '/api/userservice/changepassword':
         if (request.headers()['x-dcp-csrf'] !== 'fixture-session') return reply({}, 403);
         passwordChanges++;
@@ -1670,8 +1672,8 @@ for (const viewport of responsiveSizes) test(`creates and edits Configuration ve
   await expect(replacement).toHaveValue('');
 });
 
-test('requires login and OTP before restoring a protected destination', async ({ page }) => {
-  await mockApi(page, { authenticated: false });
+test('requires login and OTP and accepts an equivalent time zone before restoring a protected destination', async ({ page }) => {
+  await mockApi(page, { authenticated: false, sessionTimeZone: 'Etc/UTC' });
   await page.goto('/userlistpage');
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByLabel(/kullanıcı adı/i)).toHaveCSS('min-height', '48px');
@@ -1908,9 +1910,17 @@ test('shades the loading grid, resizes adjacent columns, and jumps to a session 
   await expect(page.getByRole('button', { name: 'Last page' })).toBeDisabled();
 });
 
-test('validates dropped photos and submits a replacement through the preference form', async ({ page }) => {
+test('saves a dropped photo and applies the server time zone without changing the preference value', async ({ page }) => {
   await mockApi(page);
-  await page.route('**/api/userservice/saveuserpreferencesweb', route => route.fulfill({ json: { success: true } }));
+  await page.route('**/api/userservice/getuserpreferencesweb?*', route => route.fulfill({
+    json: { ...preferences, timeZone: 'Turkey Standard Time' },
+  }));
+  await page.route('**/api/userservice/saveuserpreferencesweb', route => route.fulfill({
+    json: { success: true, data: 'Europe/Istanbul' },
+  }));
+  await page.route('**/api/customerservice/getcustomerlicenceinfo', route => route.fulfill({
+    json: { licenceName: 'Core', startDate: '2025-01-01T12:00:00Z', isTrial: false, maxUserCount: 50 },
+  }));
   await page.goto('/mypreferences');
   const dropZone = page.locator('.workspace-photo-drop');
   const invalid = await page.evaluateHandle(() => {
@@ -1930,8 +1940,14 @@ test('validates dropped photos and submits a replacement through the preference 
   await expect(dropZone.locator('img')).toHaveAttribute('src', /^blob:/);
   const save = page.waitForRequest('**/api/userservice/saveuserpreferencesweb');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  expect((await save).postData()).toContain('filename="fixture.png"');
+  const submitted = (await save).postData();
+  expect(submitted).toContain('filename="fixture.png"');
+  expect(submitted).toContain('"timeZone":"Turkey Standard Time"');
   await expect(page.locator('[data-sonner-toast]')).toContainText('Changes saved.');
+  await expect(page.getByLabel('Time zone')).toHaveValue('Turkey Standard Time');
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await expect(page.getByText('Europe/Istanbul', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Jan 1, 2025, 3:00\sPM/)).toBeVisible();
 });
 
 test('cancels a delete without a request and verifies the exported PDF header', async ({ page }) => {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { genericResponse, simpleData } from '@/shared/contracts';
+import { commandWithData, genericResponse, simpleData } from '@/shared/contracts';
 import { confirmCommand, withQuery, type HttpClientManager } from '@/shared/http';
 
 const text = z.string().nullish();
@@ -57,7 +57,8 @@ export async function savePreferences(http: HttpClientManager, preferences: WebU
   const body = new FormData();
   body.set('userPreferences', JSON.stringify(preferences));
   if (photo) body.set('photo', photo);
-  confirmCommand(await http.json(path + 'saveuserpreferencesweb', genericResponse, { method: 'POST', body }));
+  const result = await http.json(path + 'saveuserpreferencesweb', commandWithData(z.string()), { method: 'POST', body });
+  return confirmCommand(result).data;
 }
 
 export const loadLicence = (http: HttpClientManager, signal: AbortSignal) =>

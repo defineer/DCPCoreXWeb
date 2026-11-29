@@ -28,6 +28,24 @@ export function localize(culture: Culture, key: string, args?: Args, owner: Reso
   });
 }
 
+type ZonedDateTime = { equals(other: ZonedDateTime): boolean };
+
+export function equivalentTimeZones(first: string, second: string) {
+  if (first === second) return true;
+  try {
+    const resolveZone = (timeZone: string) => new Intl.DateTimeFormat(undefined, { timeZone }).resolvedOptions().timeZone;
+    if (resolveZone(first) === resolveZone(second)) return true;
+
+    // Newer engines can preserve aliases in resolvedOptions(). Temporal compares their zone identity.
+    const { Temporal } = globalThis as typeof globalThis & {
+      Temporal?: { ZonedDateTime: new (epochNanoseconds: bigint, timeZone: string) => ZonedDateTime };
+    };
+    return Temporal ? new Temporal.ZonedDateTime(0n, first).equals(new Temporal.ZonedDateTime(0n, second)) : false;
+  } catch {
+    return false;
+  }
+}
+
 export function createGlobalization(culture: Culture, timeZone: string) {
   let zone = timeZone;
   try { new Intl.DateTimeFormat(culture, { timeZone: zone }); } catch { zone = 'UTC'; }
