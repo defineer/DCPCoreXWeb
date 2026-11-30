@@ -6,6 +6,7 @@ import { setupServer } from 'msw/node';
 import { z } from 'zod';
 import { genericResponse } from '@/shared/contracts';
 import { confirmCommand, HttpClientManager } from '@/shared/http';
+import { executePrompt } from '@/modules/core/ai/ai-api';
 
 const origin = 'http://localhost';
 const handlers = setupServer();
@@ -58,4 +59,48 @@ it('retains the service message when optional exception fields are null', async 
   }, { status: 400 })));
   await expect(client('fixture-token').json('/api/userservice/getuser', genericResponse))
     .rejects.toMatchObject({ status: 400, info: { userFriendlyMessage: 'Record unavailable.' } });
+});
+
+it('allows Execute Prompt to finish after the standard request timeout', async () => {
+  vi.useFakeTimers();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(milliseconds => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), milliseconds);
+    return controller.signal;
+  });
+
+  try {
+    const transport = vi.fn<typeof fetch>((_input, options) => new Promise((resolve, reject) => {
+      const signal = options?.signal;
+      const response = setTimeout(() => resolve(Response.json({
+        outcome: 'succeeded',
+        response: 'Fixture response',
+        provider: 'Fixture',
+        model: 'Fixture model',
+        totalDurationMs: 25_000,
+        modelDurationMs: 24_000,
+        traceId: 'fixture-trace',
+      })), 25_000);
+      signal?.addEventListener('abort', () => {
+        clearTimeout(response);
+        reject(signal.reason);
+      }, { once: true });
+    }));
+    const slowClient = new HttpClientManager(() => 'fixture-token', vi.fn(), transport);
+    const prompt = executePrompt(slowClient, 1, 'Fixture prompt');
+    const standard = slowClient.json('/api/aiframework/getpromptexecutionoptions', z.unknown());
+    const checks = Promise.allSettled([
+      expect(prompt).resolves.toMatchObject({ response: 'Fixture response', totalDurationMs: '25000' }),
+      expect(standard).rejects.toMatchObject({ kind: 'timeout' }),
+    ]);
+    await vi.advanceTimersByTimeAsync(25_000);
+    for (const check of await checks) {
+      if (check.status === 'rejected') throw check.reason;
+    }
+    expect(timeout.mock.calls).toEqual([[60_000], [20_000]]);
+    expect(transport).toHaveBeenCalledTimes(2);
+  } finally {
+    timeout.mockRestore();
+    vi.useRealTimers();
+  }
 });

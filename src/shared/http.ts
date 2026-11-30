@@ -25,6 +25,7 @@ interface RequestOptions {
   protected?: boolean;
   modifying?: boolean;
   signal?: AbortSignal;
+  timeoutMs?: number;
   exactIntegerFields?: readonly string[];
 }
 
@@ -69,7 +70,7 @@ export class HttpClientManager {
     if (renewIdle) headers.set('X-DCP-Activity', '1');
     const multipart = options.body instanceof FormData;
     if (options.body !== undefined && !multipart) headers.set('Content-Type', 'application/json');
-    const timeout = AbortSignal.timeout(20_000);
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? 20_000);
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     let response: Response | undefined;
     try {

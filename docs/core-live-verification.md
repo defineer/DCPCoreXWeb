@@ -272,3 +272,9 @@ No physical handset was used. No saves, deletes, provisioning retries, or export
 The shared body style now follows the available document width. In the signed-in Chromium session, User List and Customer Management had matching available and document scroll widths with the real desktop scrollbars present: 305 px at 320 × 640 and 553 px at 568 × 320. The Customer grid scrolled independently to reveal its rightmost columns at both sizes. The drawer retained the DCP wordmark, footer, and purple theme. The account and Export menus fit, and the New User dialog scrolled with its Lucide close control still reachable.
 
 The live retest used the running backend and made no record changes. No physical handset was used.
+
+## AIFramework Prompt Execution
+
+Local PostgreSQL contains the four nullable activity metadata columns and the page and Execute grants for the Administrator role in customer 0. Signed-in browser coverage remains pending for menu visibility, direct navigation denial, provider/model selection, successful and failed execution, activity linking and responsive layout. Verify that the displayed total matches the saved activity duration and that a timing save failure does not repeat the provider call. No prompt was submitted to a provider during implementation.
+
+The focused HTTP suite reproduced the timeout for a simulated 25-second Execute Prompt before the timeout change. Afterward the same fixture passed, and the standard AIFramework request still timed out at 20 seconds. This used simulated time and a fixture response. Live provider timing and the activity report readback remain unverified.

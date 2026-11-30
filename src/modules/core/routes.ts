@@ -27,6 +27,8 @@ export const coreRoutes: CoreRoute[] = [
     load: async () => (await import('./ai/ai-dashboard')).AiProviderDashboard },
   { pageKey: 'WebAICommandActivityList', path: '/aicommandactivitylist', label: 'AI.Activities',
     load: async () => (await import('./ai/ai-activity-list')).AiActivityList },
+  { pageKey: 'WebAIPromptExecution', path: '/aipromptexecution', label: 'AI.Prompt.Title',
+    load: async () => (await import('./ai/ai-prompt-execution')).AiPromptExecution },
   { pageKey: 'WebWorkflowInbox', path: '/workflowinboxpage', label: 'Workflow.Inbox',
     load: async () => (await import('./workflow/workflow-inbox')).WorkflowInbox },
   { pageKey: 'WebSQLClient', path: '/sqlclient', label: 'Report.SqlClient',

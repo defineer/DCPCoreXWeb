@@ -23,15 +23,33 @@ const providers = z.object({
 const activity = z.object({
   id: exact, operationDate: z.string(), userName: text, modelName: text, providerKeyName: text,
   operationType: z.union([z.string(), z.number()]).transform(String),
-  durationMs: z.number(), unitType: z.union([z.string(), z.number()]).transform(String),
+  durationMs: z.number(), totalDurationMs: exact.nullish(), unitType: z.union([z.string(), z.number()]).transform(String),
   inputUnitCount: exact, outputUnitCount: exact, isSuccess: z.boolean(), isCharged: z.boolean(),
 });
 const detail = activity.extend({
   conversationId: exact.nullish(), subscriptionId: z.number(), commandType: z.union([z.string(), z.number()]).transform(String), chargedAmount: z.number(),
   providerCost: z.number(), providerInputUnitPrice: z.number(), providerOutputUnitPrice: z.number(),
 });
+const promptInteger = z.string().regex(/^\d+$/);
+const promptOptions = z.object({
+  planName: z.string(),
+  maxPromptLength: z.number().int().positive(),
+  models: z.array(z.object({
+    planModelId: z.number(), providerId: z.number(), providerName: z.string(), modelName: z.string(),
+  })),
+});
+const promptResult = z.object({
+  outcome: z.enum(['succeeded', 'providerFailed', 'accountingNeedsReview', 'publicationFailed']),
+  response: z.string().nullish(), provider: z.string(), model: z.string(),
+  totalDurationMs: promptInteger, totalDurationRecorded: z.boolean().nullish(), modelDurationMs: z.number(),
+  inputTokens: promptInteger.nullish(), outputTokens: promptInteger.nullish(),
+  providerCost: z.number().nullish(), customerCharge: z.number().nullish(),
+  providerCurrency: z.string().nullish(), customerCurrency: z.string().nullish(),
+  activityId: promptInteger.nullish(), traceId: z.string(), providerResponseId: z.string().nullish(),
+});
+export type PromptExecutionResult = z.infer<typeof promptResult>;
 const userLookup = z.object({ users: z.array(simpleData), canReadAcrossTenants: z.boolean() });
-const activityIntegers = ['id', 'inputUnitCount', 'outputUnitCount', 'conversationId'];
+const activityIntegers = ['id', 'inputUnitCount', 'outputUnitCount', 'conversationId', 'totalDurationMs'];
 const namedOptions = (values: string[]) => values.map((name, id) => ({ id, name }));
 const operations = namedOptions(['Chat', 'TextCompletion', 'Summarization', 'Translation', 'TextToSql', 'CodeGeneration',
   'EmbeddingGeneration', 'ImageUnderstanding', 'ImageGeneration', 'SpeechTranscription', 'TextToSpeech', 'AudioAnalysis',
@@ -87,4 +105,15 @@ export function getAiActivities(http: HttpClientManager, query: ActivityQuery, s
 export function getAiActivity(http: HttpClientManager, id: string, signal: AbortSignal) {
   return http.json(withQuery(base + 'getcommandactivity', { commandActivityId: id, metadataOnly: 'true' }), detail,
     { signal, exactIntegerFields: activityIntegers });
+}
+
+export function getPromptExecutionOptions(http: HttpClientManager, signal: AbortSignal) {
+  return http.json(base + 'getpromptexecutionoptions', promptOptions, { signal });
+}
+
+export function executePrompt(http: HttpClientManager, planModelId: number, prompt: string) {
+  return http.json(base + 'executeprompt', promptResult, {
+    method: 'POST', body: { planModelId, prompt }, timeoutMs: 60_000,
+    exactIntegerFields: ['totalDurationMs', 'inputTokens', 'outputTokens'],
+  });
 }

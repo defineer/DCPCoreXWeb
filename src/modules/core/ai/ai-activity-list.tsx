@@ -58,7 +58,9 @@ export function AiActivityList() {
     ['model', core('Model'), (item: Activity) => item.modelName || '–'],
     ['provider', core('Provider'), (item: Activity) => item.providerKeyName || '–'],
     ['operation', core('Operation'), (item: Activity) => item.operationType || '–'],
-    ['duration', t('AI.Duration'), (item: Activity) => number.format(item.durationMs)],
+    ['duration', t('AI.ActivityModelDuration'), (item: Activity) => number.format(item.durationMs)],
+    ['totalDuration', t('AI.ActivityTotalDuration'), (item: Activity) =>
+      item.totalDurationMs == null ? '–' : number.format(BigInt(item.totalDurationMs))],
     ['unit', core('Unit'), (item: Activity) => item.unitType || '–'],
     ['input', core('Input'), (item: Activity) => number.format(BigInt(item.inputUnitCount))],
     ['output', core('Output'), (item: Activity) => number.format(BigInt(item.outputUnitCount))],
@@ -123,20 +125,23 @@ export function AiActivityList() {
   </Page>;
 }
 
-function ActivityDetails({ id, onClose }: { id: string; onClose: () => void }) {
+export function ActivityDetails({ id, onClose }: { id: string; onClose: () => void }) {
   const { http } = useSession();
   const { t, date, number } = useGlobalization();
   const load = useCallback((signal: AbortSignal) => getAiActivity(http, id, signal), [http, id]);
   const result = useResource(load);
   const core = (key: string) => t(key, undefined, 'Core');
   const item = result.state === 'ready' ? result.data : undefined;
-  const unitPrice = new Intl.NumberFormat(number.resolvedOptions().locale, { maximumFractionDigits: 6 });
+  const unitPrice = new Intl.NumberFormat(number.resolvedOptions().locale, { maximumFractionDigits: 8 });
   return <Modal workspace title={t('AI.Activity') + ' ' + id} onClose={onClose}>
     {item ? <PageGroup title={core('Details')}>
       <DefinitionList items={[
         [core('Id'), item.id], [core('Date'), date(item.operationDate)], [core('User'), item.userName],
         [core('Provider'), item.providerKeyName], [core('Model'), item.modelName], [core('Operation'), item.operationType],
-        [core('Type'), item.commandType], [t('AI.Duration'), number.format(item.durationMs)], [core('Unit'), item.unitType],
+        [core('Type'), item.commandType],
+        [t('AI.ActivityModelDuration'), number.format(item.durationMs)],
+        [t('AI.ActivityTotalDuration'), item.totalDurationMs == null ? undefined : number.format(BigInt(item.totalDurationMs))],
+        [core('Unit'), item.unitType],
         [core('Input'), number.format(BigInt(item.inputUnitCount))], [core('Output'), number.format(BigInt(item.outputUnitCount))],
         [core('Success'), core(item.isSuccess ? 'Yes' : 'No')], [core('Charged'), core(item.isCharged ? 'Yes' : 'No')],
         [t('AI.Conversation'), item.conversationId], [t('AI.Subscription'), item.subscriptionId],
