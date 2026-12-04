@@ -173,3 +173,7 @@ Removing the fixed 320 px minimum from the body eliminated the page-level horizo
 The React route and AIFramework browser operations implement the Administrator-only Text/Chat form for common customer 0. The form uses the active subscription's plan and lists its eligible provider/model pairs. Execute uses the established Text validation, dispatch and accounting path. The result shows the response, timing, input/output/total tokens, provider cost, customer charge and activity references. The source seeds grant the page and Execute action to Administrator. Total server time is measured through the event publication attempt. Prompt Execution waits for the activity timing update, then shows the same duration. A timing update failure is displayed separately from the prompt outcome.
 
 Command Activity list, detail and the existing exports show stored total server time separately from model execution time. Dashboard averages continue to use model execution time. Execute Prompt uses a 60-second browser timeout through the shared HTTP client. Other operations retain the 20-second default.
+
+## Standard General Agent Command
+
+The Agent Command, execution list, and execution details pages use the AgentService browser session route. The command form preserves its request ID for a retry of unchanged instructions. Execution details poll the persisted run, show history and the committed answer, and send Stop with the observed run revision. Configuration and Security migrations seed the pages and grant submit and stop to the common-customer Administrator.

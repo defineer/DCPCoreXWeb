@@ -278,3 +278,9 @@ The live retest used the running backend and made no record changes. No physical
 Local PostgreSQL contains the four nullable activity metadata columns and the page and Execute grants for the Administrator role in customer 0. Signed-in browser coverage remains pending for menu visibility, direct navigation denial, provider/model selection, successful and failed execution, activity linking and responsive layout. Verify that the displayed total matches the saved activity duration and that a timing save failure does not repeat the provider call. No prompt was submitted to a provider during implementation.
 
 The focused HTTP suite reproduced the timeout for a simulated 25-second Execute Prompt before the timeout change. Afterward the same fixture passed, and the standard AIFramework request still timed out at 20 seconds. This used simulated time and a fixture response. Live provider timing and the activity report readback remain unverified.
+
+## Standard General Agent Command
+
+The web production build, TypeScript check, and three focused Edge fixtures passed. The fixtures cover reuse of a request key after a failed submission, exact run IDs and revisions, Stop racing with a committed answer, denial without Administrator grants, and display of the stored reason when an outcome remains unconfirmed. The three routes stayed within the viewport at mobile portrait, short landscape, tablet, and desktop sizes. The fixtures simulate AgentService responses.
+
+The Configuration and Security page migrations were applied to local dcpcore. The local Executor installation is configured for port 9195. The remaining development verification in AG-27 needs evidence from one actual queue-to-Executor run with a controlled AIFramework response and a committed answer returned through the UI.

@@ -2,7 +2,7 @@
 
 ## Source of truth
 
-- The authoritative project documents are in `C:/Work/DCPCore/Src/Common/DCP.Core.Common/Docs/DCPCoreNextDocs`. For web changes, read `Project Information.txt`, `Principles/Web UI Principles.txt`, `Requirements/22 - Web UI Requirements.txt`, and `Requirements/32 - Web UI Migration Requirements.txt`. Read the applicable service, client and security requirements. For shared toolbar work, also read `Requirements/17 - Document Requirements.txt` or `Requirements/28 - Workflow Requirements.txt` for the owning capability.
+- The authoritative project documents are in `C:/Work/DCPCoreX/Src/Common/DCPCore.Common/Docs/Project Context References`. For web changes, read `Project Scope/Project Information.txt`, `Principles/Web UI Principles.txt`, `Requirements/22 - Web UI Requirements.txt`, and `Requirements/32 - Web UI Migration Requirements.txt`. Read the applicable service, client and security requirements. For shared toolbar work, also read `Requirements/17 - Document Requirements.txt` or `Requirements/28 - Workflow Requirements.txt` for the owning capability.
 - Use the non-CMS Core Blazor pages under `C:/Work/DCPCore/Src` as the approved behavior and visual reference for this migration. Keep their React implementations grouped by feature under `src/modules/core`. Use User List and User Edit as references for related actions, dialogs and permissions. Treat legacy application source as read-only.
 
 ## React presentation

@@ -76,6 +76,100 @@ const elements = [
   node(86, 70, 'WebCustomerLicenceEdit', 'WebForm'),
   node(87, 72, 'WebViewCustomerLicence', 'WebFormAction'),
 ];
+test('sends a replayable Agent Command and shows the committed answer after Stop', async ({ page }) => {
+  await mockApi(page, { customerId: 0, agentCommands: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const runId = '9007199254740993';
+  const instructions = 'Reply with Fixture answer';
+  const stamp = '2026-12-04T09:00:00Z';
+  let run = { runId, state: 'Running', stateRevision: '3', acceptedAtUtc: stamp, startedAtUtc: stamp,
+    completedAtUtc: null as string | null };
+  let requestKey: string | undefined;
+  let submissions = 0;
+  let stopRequests = 0;
+  await page.route('**/api/agent/**', async route => {
+    const request = route.request();
+    const operation = new URL(request.url()).pathname.split('/').at(-1);
+    if (operation === 'submitagentcommand') {
+      const payload = request.postDataJSON();
+      expect(request.headers()['x-dcp-csrf']).toBe(signedIn.csrfToken);
+      expect(payload).toMatchObject({ contractVersion: 1, inputSchemaVersion: 'v1', instructions });
+      submissions++;
+      if (submissions === 1) {
+        requestKey = payload.requestKey;
+        return route.fulfill({ status: 503, json: {} });
+      }
+      expect(payload.requestKey).toBe(requestKey);
+      return route.fulfill({ status: 202, json: run });
+    }
+    if (operation === 'stopagentcommand') {
+      expect(request.postDataJSON()).toEqual({ runId, expectedRevision: '3' });
+      expect(request.headers()['x-dcp-csrf']).toBe(signedIn.csrfToken);
+      stopRequests++;
+      run = { ...run, state: 'Completed', stateRevision: '5', completedAtUtc: stamp };
+      return route.fulfill({ json: { ...run, state: 'CancelPending', stateRevision: '4' } });
+    }
+    if (operation === 'getagentcommand') {
+      expect(new URL(request.url()).searchParams.get('runId')).toBe(runId);
+      return route.fulfill({ json: { run, answer: run.state === 'Completed' ? 'Fixture answer' : null,
+        history: [{ attemptId: '1', stateRevision: run.stateRevision, eventType: run.state, occurredAtUtc: stamp }] } });
+    }
+    if (operation === 'listagentcommands') return route.fulfill({ json: [run] });
+    return route.fallback();
+  });
+
+  await page.goto('/agentcommand');
+  await page.getByRole('textbox', { name: 'Text instructions' }).fill(instructions);
+  await page.getByRole('button', { name: 'Send command' }).click();
+  await expect(page.getByText('Retry with the same instructions to check whether this command was accepted.')).toBeVisible();
+  await page.getByRole('button', { name: 'Send command' }).click();
+  await expect(page).toHaveURL(/agentexecutiondetail\?runId=9007199254740993/);
+  await page.getByRole('button', { name: 'Stop execution' }).click();
+  await expect(page.getByText('Fixture answer', { exact: true })).toBeVisible();
+  expect(stopRequests).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await page.goto('/agentexecutionlist');
+  await page.getByRole('button', { name: 'View execution' }).click();
+  await expect(page.getByText('Fixture answer', { exact: true })).toBeVisible();
+
+  for (const [width, height] of [[390, 844], [844, 390], [768, 1024], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    for (const [path, title] of [
+      ['/agentcommand', 'Agent Command'],
+      ['/agentexecutionlist', 'Agent executions'],
+      ['/agentexecutiondetail?runId=' + runId, 'Execution details'],
+    ]) {
+      await page.goto(path);
+      await expect(page.getByRole('heading', { name: title, exact: true }).first()).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+test('shows the recorded reason when an Agent Command outcome remains unconfirmed', async ({ page }) => {
+  await mockApi(page, { customerId: 0, agentCommands: true });
+  const stamp = '2026-12-04T09:00:00Z';
+  await page.route('**/api/agent/getagentcommand?*', route => route.fulfill({ json: {
+    run: { runId: '1', state: 'Unknown', stateRevision: '4', outcomeCode: 'ExecutionUnconfirmed', acceptedAtUtc: stamp },
+    history: [{ attemptId: '1', stateRevision: '4', eventType: 'ExecutionSettled', occurredAtUtc: stamp,
+      reasonCode: 'ExecutionUnconfirmed' }],
+  } }));
+  await page.goto('/agentexecutiondetail?runId=1');
+  await expect(page.getByText('Outcome unconfirmed', { exact: true })).toBeVisible();
+  await expect(page.getByText('ExecutionUnconfirmed', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('No answer is available.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop execution' })).toHaveCount(0);
+});
+
+test('denies Agent Command routes without Administrator grants', async ({ page }) => {
+  await mockApi(page, { customerId: 0 });
+  for (const path of ['/agentcommand', '/agentexecutionlist', '/agentexecutiondetail?runId=1']) {
+    await page.goto(path);
+    await expect(page.getByRole('alert')).toHaveText('Access denied');
+  }
+});
+
 const documentName = 'Document'.repeat(65) + '.png';
 const fixturePng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/R2sAAAAASUVORK5CYII=';
 const userRow = { id: 8, userName: 'grace', nameSurname: 'Grace Hopper', email: 'grace@example.test', isActive: true };
@@ -156,6 +250,7 @@ async function mockApi(page: Page, options: {
   eventManagement?: boolean;
   configurationVersions?: boolean;
   ownerPages?: boolean;
+  agentCommands?: boolean;
 } = {}) {
   const customerId = options.customerId ?? signedIn.customerId;
   const sessionTimeZone = options.sessionTimeZone ?? signedIn.timeZone;
@@ -332,6 +427,13 @@ async function mockApi(page: Page, options: {
             node(142, 130, 'WebWorkflowInboxRestart', 'WebFormAction'),
             node(143, 130, 'WebWorkflowInboxCancel', 'WebFormAction'),
             node(144, 130, 'WebWorkflowInboxCompleted', 'WebFormAction'),
+          ] : []), ...(options.agentCommands ? [
+            node(160, 10, 'AgentWebUI', 'WebUIModule', false, 'Agents'),
+            node(161, 160, 'WebAgentCommand', 'WebForm', true),
+            node(162, 160, 'WebAgentExecutionList', 'WebForm', true),
+            node(163, 160, 'WebAgentExecutionDetail', 'WebForm'),
+            node(164, 161, 'WebSubmitAgentCommand', 'WebFormAction'),
+            node(165, 163, 'WebStopAgentCommand', 'WebFormAction'),
           ] : [])].filter(element => !options.excludedGrants?.includes(element.keyName)));
       case '/api/customerservice/getcustomerlicencessimple':
         return reply([{ customerId, licenceId: 3 }]);
