@@ -98,6 +98,10 @@
   --sidebar-foreground: #f3eef8;
   --sidebar-active: #7b2fbf;
   --sidebar-active-text: #fff;
+  --chart-1: #56c9b5;
+  --chart-2: #8ab4fa;
+  --chart-3: #f0a662;
+  --chart-4: #d5a0e0;
 }
 @layer base {
   body { @apply m-0 bg-background text-foreground font-sans text-base; }
@@ -160,6 +164,29 @@
   border-color: transparent;
   border-radius: 4px;
   transform: none;
+}
+
+.dark [data-sonner-toaster].workspace-toasts {
+  --normal-bg: var(--card);
+  --normal-border: var(--border);
+  --normal-text: var(--foreground);
+  --success-bg: var(--card);
+  --success-border: var(--border);
+  --success-text: var(--valid);
+  --info-bg: var(--card);
+  --info-border: var(--border);
+  --info-text: var(--chart-2);
+  --warning-bg: var(--card);
+  --warning-border: var(--border);
+  --warning-text: var(--chart-3);
+  --error-bg: var(--card);
+  --error-border: var(--border);
+  --error-text: var(--destructive);
+}
+
+.dark .workspace-toasts [data-sonner-toast][data-styled="true"] [data-close-button]:hover {
+  background-color: var(--muted);
+  border-color: var(--border);
 }
 
 .workspace-popup {

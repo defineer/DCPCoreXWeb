@@ -41,6 +41,7 @@
   "App.Copyright": "© {year} DCPCore Tech. DCP Platform. All rights reserved.",
   "App.Workspace": "Çalışma alanı",
   "App.Choose": "Uygulamalar",
+  "App.DarkMode": "Koyu mod",
   "App.NoApplications": "Kullanılabilir uygulama yok.",
   "App.OpenNavigation": "Gezinmeyi aç",
   "App.CloseNavigation": "Gezinmeyi kapat",

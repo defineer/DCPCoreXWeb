@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useSession } from './session';
 import { loadWorkspace, type ApplicationElementView, type WebUserPreferenceView } from './workspace-api';
 import { useResource } from '@/shared/resource';
@@ -52,6 +52,8 @@ interface WorkspaceValue {
   selectApplication: (id: number) => void;
   preferences?: WebUserPreferenceView;
   setPreferences: (preferences: WebUserPreferenceView) => void;
+  darkMode: boolean;
+  toggleDarkMode: () => void;
   menu: NavigationEntry[];
   canPage: (key: string) => boolean;
   hasSharedPageGrant: (key: string) => boolean;
@@ -60,6 +62,18 @@ interface WorkspaceValue {
   refresh: () => void;
 }
 const WorkspaceContext = createContext<WorkspaceValue | null>(null);
+
+const darkSchemeQuery = '(prefers-color-scheme: dark)';
+
+function subscribeToSystemTheme(onChange: () => void) {
+  const media = window.matchMedia(darkSchemeQuery);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
+
+function systemUsesDarkMode() {
+  return window.matchMedia(darkSchemeQuery).matches;
+}
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { http, state } = useSession();
@@ -72,27 +86,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [http, userId, customerId]);
   const data = useResource(load);
   const [selected, selectApplication] = useState<number>();
-  const [override, setPreferences] = useState<WebUserPreferenceView>();
+  const [override, setSavedPreferences] = useState<WebUserPreferenceView>();
+  const [darkModeOverride, setDarkModeOverride] = useState<boolean>();
+  const systemDarkMode = useSyncExternalStore(subscribeToSystemTheme, systemUsesDarkMode);
   const ready = data.state === 'ready' ? data.data : undefined;
   const applications = ready?.applications ?? [];
   const preferences = override ?? ready?.preferences;
+  const theme = preferences?.theme.toLowerCase();
+  const darkMode = darkModeOverride ?? (theme === 'dark' || (theme !== 'light' && systemDarkMode));
   const applicationId = applications.find(app => app.id === selected)?.id
     ?? applications.find(app => app.id === preferences?.defaultApplicationId)?.id
     ?? applications[0]?.id;
   const { graph, menu } = applicationGraph(ready?.elements ?? [], applicationId ?? -1);
 
-  useEffect(() => {
-    const theme = preferences?.theme?.toLowerCase();
-    const media = matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => document.documentElement.classList.toggle('dark', theme === 'dark' ||
-      (theme !== 'light' && media.matches));
-    apply();
-    media.addEventListener('change', apply);
-    return () => {
-      media.removeEventListener('change', apply);
-      document.documentElement.classList.remove('dark');
-    };
-  }, [preferences?.theme]);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', darkMode);
+    return () => root.classList.remove('dark');
+  }, [darkMode]);
+
+  function setPreferences(saved: WebUserPreferenceView) {
+    setSavedPreferences(saved);
+    setDarkModeOverride(undefined);
+  }
 
   const findPage = (key: string) => [...graph.values()].find(element =>
     element.keyName === key && element.elementTypeKeyName === 'WebForm' && element.accessRight > 0);
@@ -111,6 +127,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   return <WorkspaceContext.Provider value={{
     state: data.state, error: data.state === 'error' ? data.error : undefined, applications, applicationId,
     preferences, setPreferences, menu, canPage: key => Boolean(findPage(key)), hasSharedPageGrant, canAction, pageOptions,
+    darkMode, toggleDarkMode: () => setDarkModeOverride(!darkMode),
     selectApplication, refresh: data.refresh,
   }}>{children}</WorkspaceContext.Provider>;
 }

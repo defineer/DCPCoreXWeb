@@ -1,5 +1,9 @@
 # Core module migration progress
 
+## Header dark mode on 7 December 2026
+
+The signed-in header provides a dark-mode toggle in both navigation layouts under WEB-056 and WEB-073. It applies immediately across workspace routes. Reloading the app or saving My Preferences returns the workspace to the saved theme. The System default setting follows the device theme. Shared styles now include dark colors for chart series and toast notifications.
+
 ## Browser session time zone on 29 November 2026
 
 CoreService projects an IANA time zone on browser sign-in and session restoration. A successful browser My Preferences save applies the confirmed time zone to the session and returns its IANA ID for React. The preferences form continues to load and submit the stored ID. React accepts equivalent IANA aliases during sign-in.

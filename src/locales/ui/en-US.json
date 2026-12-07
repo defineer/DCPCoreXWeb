@@ -41,6 +41,7 @@
   "App.Copyright": "© {year} DCPCore Tech. DCP Platform. All rights reserved.",
   "App.Workspace": "Workspace",
   "App.Choose": "Applications",
+  "App.DarkMode": "Dark mode",
   "App.NoApplications": "No applications are available.",
   "App.OpenNavigation": "Open navigation",
   "App.CloseNavigation": "Close navigation",

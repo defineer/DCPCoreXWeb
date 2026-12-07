@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { ChevronDown, ChevronLeft, ChevronRight, Menu, Shield } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Menu, Moon, Shield, Sun } from 'lucide-react';
 import { GlobalizationProvider, useGlobalization } from '@/shared/globalization';
 import { FormStateService, useFormStateService } from '@/shared/forms';
 import { DialogManager } from '@/shared/ui/dialog-manager';
@@ -230,7 +230,7 @@ export function TopMenuNavigation() {
 }
 
 export function MainLayout() {
-  const { preferences } = useWorkspace();
+  const { preferences, darkMode, toggleDarkMode } = useWorkspace();
   const { state } = useSession();
   const { t } = useGlobalization();
   const location = useLocation();
@@ -268,7 +268,13 @@ export function MainLayout() {
         </Button><NavLink to="/index" className={cn('flex items-center gap-1 rounded-sm px-2 py-2 text-sm', headerItemHover)}>
           <ChevronLeft aria-hidden className="size-5" />{t('Page.Home')}
         </NavLink></>}
-        <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2"><AppMenu /><TopMenu /></div>
+        <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
+          <Button variant="ghost" className={cn(headerItemHover, 'size-9 px-0')} aria-label={t('App.DarkMode')}
+            title={t('App.DarkMode')} aria-pressed={darkMode} onClick={toggleDarkMode}>
+            {darkMode ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
+          </Button>
+          <AppMenu /><TopMenu />
+        </div>
       </header>
       <main id="main-content" tabIndex={-1} className="p-2">
         <ApplicationErrorBoundary key={location.key} identity="page"><Outlet /></ApplicationErrorBoundary>

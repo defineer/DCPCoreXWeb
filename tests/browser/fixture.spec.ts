@@ -669,6 +669,70 @@ const responsiveSizes = [
 ];
 
 for (const viewport of responsiveSizes) {
+  test(`switches themes from the top bar on ${viewport.name}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ colorScheme: 'light' });
+    for (const top of [false, true]) {
+      await page.unroute('**/api/**');
+      await mockApi(page, { top });
+      await page.goto('/index');
+      const toggle = page.getByRole('button', { name: 'Dark mode' });
+      const root = page.locator('html');
+      await expect(page.locator(top ? 'header nav' : '#left-navigation')).toBeAttached();
+      await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      await expectWithinViewport(toggle, viewport, true);
+      await toggle.focus();
+      await toggle.press('Space');
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      await expect(root).toHaveCSS('color-scheme', 'dark');
+      const account = page.locator('header summary[aria-label="Ada Lovelace"]');
+      await account.click();
+      const accountPopup = account.locator('+ .workspace-nav-popup');
+      await expectWithinViewport(accountPopup, viewport, true);
+      await accountPopup.getByRole('link', { name: 'My Preferences' }).click();
+      await expect(page.getByLabel('Theme')).toHaveValue('light');
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      await expectNoPageOverflow(page, viewport.width);
+      await toggle.click();
+      await expect(root).toHaveCSS('color-scheme', 'light');
+      await toggle.click();
+      await page.reload();
+      await expect(page.getByLabel('Theme')).toHaveValue('light');
+      await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    }
+  });
+}
+
+test('follows the system theme and reapplies the saved preference after a top-bar override', async ({ page }) => {
+  await mockApi(page);
+  await page.route('**/api/userservice/getuserpreferencesweb?*', route => route.fulfill({
+    json: { ...preferences, theme: 'Default' },
+  }));
+  await page.route('**/api/userservice/saveuserpreferencesweb', route => route.fulfill({
+    json: { success: true, data: 'UTC' },
+  }));
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/mypreferences');
+  const toggle = page.getByRole('button', { name: 'Dark mode' });
+  await expect(page.getByLabel('Theme')).toHaveValue('default');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await page.getByLabel('Theme').selectOption('light');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await page.getByLabel('Theme').selectOption('dark');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-sonner-toast][data-type="success"]').last())
+    .toHaveCSS('background-color', 'rgb(26, 40, 46)');
+});
+
+for (const viewport of responsiveSizes) {
   test('opens all remaining owner service routes on ' + viewport.name, async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize(viewport);

@@ -1,5 +1,9 @@
 # CoreService live verification
 
+## Header dark-mode checks on 7 December 2026
+
+The React production build, TypeScript, lint, 19 unit tests, and all 125 Chrome fixtures passed. The five theme fixtures covered both navigation layouts at mobile portrait, short landscape, tablet, and desktop sizes, along with keyboard switching, navigation and reload behavior, system-theme changes, a mocked My Preferences save, and dark toast rendering. The browser suite used mocked service responses. Signed-in verification against live CoreService remains open.
+
 ## Browser session time zone checks on 29 November 2026
 
 The React production build, TypeScript, lint and 18 unit tests passed. Two Chrome fixtures passed using mocked CoreService responses. Sign-in with a UTC alias completed without a warning. My Preferences submitted `Turkey Standard Time`, kept that value in the form and applied `Europe/Istanbul` to the session. Home displayed 12:00 UTC as 3:00 PM. CoreService source review covered the sign-in, session restore and save responses. A CoreService build and signed-in verification against the owning service remain open.
