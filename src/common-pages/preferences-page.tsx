@@ -72,6 +72,7 @@ function PreferencesForm({ preferences }: { preferences: WebUserPreferenceView }
       event.preventDefault();
       if (photoError) return;
       const selected = file.current;
+      const themeChanged = form.isModified('theme');
       void form.submit(values => {
         const errors: Record<string, string> = {};
         for (const [key, min, max] of [
@@ -85,7 +86,7 @@ function PreferencesForm({ preferences }: { preferences: WebUserPreferenceView }
         const photo = upload && !values.photo ? values.userId + '_photo.' + upload.name.split('.').at(-1) : values.photo;
         const saved = { ...values, photo };
         const timeZone = await savePreferences(http, saved, upload);
-        workspace.setPreferences(saved);
+        workspace.setPreferences(saved, themeChanged);
         applyPresentation({ ...saved, timeZone });
         toast.success(t('Common.Saved'));
         return { ...saved, photoSelection: '' };

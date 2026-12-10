@@ -51,7 +51,7 @@ interface WorkspaceValue {
   applicationId?: number;
   selectApplication: (id: number) => void;
   preferences?: WebUserPreferenceView;
-  setPreferences: (preferences: WebUserPreferenceView) => void;
+  setPreferences: (preferences: WebUserPreferenceView, themeChanged: boolean) => void;
   darkMode: boolean;
   toggleDarkMode: () => void;
   menu: NavigationEntry[];
@@ -105,9 +105,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return () => root.classList.remove('dark');
   }, [darkMode]);
 
-  function setPreferences(saved: WebUserPreferenceView) {
+  function setPreferences(saved: WebUserPreferenceView, themeChanged: boolean) {
     setSavedPreferences(saved);
-    setDarkModeOverride(undefined);
+    if (themeChanged) setDarkModeOverride(undefined);
   }
 
   const findPage = (key: string) => [...graph.values()].find(element =>

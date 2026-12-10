@@ -2,7 +2,7 @@
 
 ## Header dark mode on 7 December 2026
 
-The signed-in header provides a dark-mode toggle in both navigation layouts under WEB-056 and WEB-073. It applies immediately across workspace routes. Reloading the app or saving My Preferences returns the workspace to the saved theme. The System default setting follows the device theme. Shared styles now include dark colors for chart series and toast notifications.
+The signed-in header provides a dark-mode toggle in both navigation layouts under WEB-056 and WEB-073. It applies immediately across workspace routes. My Preferences preserves the active top-bar theme when the Theme field is unchanged. Saving a changed Theme choice applies that choice and clears the temporary override. Reloading the app applies the saved theme. The System setting follows the device theme. Shared styles include dark colors for chart series and toast notifications.
 
 ## Browser session time zone on 29 November 2026
 

@@ -669,12 +669,16 @@ const responsiveSizes = [
 ];
 
 for (const viewport of responsiveSizes) {
-  test(`switches themes from the top bar on ${viewport.name}`, async ({ page }) => {
+  test(`keeps the top-bar theme when saving My Preferences on ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.emulateMedia({ colorScheme: 'light' });
     for (const top of [false, true]) {
       await page.unroute('**/api/**');
       await mockApi(page, { top });
+      await page.unroute('**/api/userservice/saveuserpreferencesweb');
+      await page.route('**/api/userservice/saveuserpreferencesweb', route => route.fulfill({
+        json: { success: true, data: 'UTC' },
+      }));
       await page.goto('/index');
       const toggle = page.getByRole('button', { name: 'Dark mode' });
       const root = page.locator('html');
@@ -693,6 +697,11 @@ for (const viewport of responsiveSizes) {
       await expect(page.getByLabel('Theme')).toHaveValue('light');
       await expect(toggle).toHaveAttribute('aria-pressed', 'true');
       await expectNoPageOverflow(page, viewport.width);
+      const save = page.getByRole('button', { name: 'Save', exact: true });
+      await save.click();
+      await expect(page.locator('[data-sonner-toast][data-type="success"]')).toBeVisible();
+      await expect(root).toHaveCSS('color-scheme', 'dark');
+      await expect(page.getByLabel('Theme')).toHaveValue('light');
       await toggle.click();
       await expect(root).toHaveCSS('color-scheme', 'light');
       await toggle.click();
@@ -719,6 +728,10 @@ test('follows the system theme and reapplies the saved preference after a top-ba
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await page.getByLabel('Rows per page').fill('25');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('[data-sonner-toast][data-type="success"]')).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await page.getByLabel('Theme').selectOption('light');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
