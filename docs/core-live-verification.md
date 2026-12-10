@@ -1,5 +1,15 @@
 # CoreService live verification
 
+## My Preferences theme save on 10 December 2026
+
+### Live CoreService
+
+In the signed-in development workspace, the header toggle enabled dark mode with Theme set to System. Saving the unchanged My Preferences form showed the success notification and kept the workspace dark. Explicit theme changes were exercised with fixtures.
+
+### Browser fixtures
+
+Nine Chrome fixtures passed with mocked service responses. The checks covered unchanged saves in both navigation layouts, a save after changing rows per page, explicit Light and Dark saves, system-theme changes, and signed-in route and menu fit at mobile portrait, short landscape, tablet, and desktop sizes. The production build, TypeScript, lint for the changed files, and all 19 unit tests passed.
+
 ## Header dark-mode checks on 7 December 2026
 
 The React production build, TypeScript, lint, 19 unit tests, and all 125 Chrome fixtures passed. The five theme fixtures covered both navigation layouts at mobile portrait, short landscape, tablet, and desktop sizes, along with keyboard switching, navigation and reload behavior, system-theme changes, a mocked My Preferences save, and dark toast rendering. The browser suite used mocked service responses. Signed-in verification against live CoreService remains open.
