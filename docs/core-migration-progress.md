@@ -186,7 +186,7 @@ Execution Detail shows a file summary for completed Developer coding runs. Separ
 
 The signed-in Development Administrator verified the three routes with existing records. Text and Coding switching, specialist options, execution metadata, completed and failed histories passed. No coding runs were available. Live assignment 1.2 remains skipped.
 
-The common properties component owns the command type, agent and text controls. Coding mounts its own properties component for product, version, task and predecessor. The execution list and detail pages show assignment context and duration. Detail includes the submitted instructions, predecessor references, progress history and committed answer. Existing page and action grants apply. Task System integration remains deferred.
+The common properties component owns the command type, agent and text controls. Coding mounts its own properties component for product, version, task and predecessor. The execution list and detail pages show assignment context and duration. The execution list uses a compact, unlabeled action column with a localized View icon button for each authorized row. Detail includes the submitted instructions, predecessor references, progress history and committed answer. Existing page and action grants apply. Task System integration remains deferred.
 
 ### Standard General Agent Command
 
@@ -195,3 +195,15 @@ The Agent Command, execution list, and execution details pages use the AgentServ
 AgentTask SDLC increment (2026-12-20). Agent Command has New Agent Task, Create Task, creator-scoped reopen by exact ID and a separate Start Analysis action. Start Analysis uses the existing signed Submit operation and preserves the task ID as a string. Shared documents, stage review and guided Architecture and Development are pending.
 
 AgentTask Architecture (2026-12-20). Plan from this result opens a draft on Agent Command using the exact eligible Analysis run and result. The creator explicitly submits the Architect run under the same task. The Development stage and document attachments remain separate increments.
+
+AgentTask stage review. Agent Execution Detail shows direct Analysis, Architecture and Development tabs for task-linked runs. The selected run opens its own stage. Earlier stages resolve through exact predecessor run and result IDs. Stage changes are read-only and use the existing routes.
+
+AgentTask review layout. The active stage has its own bordered panel and a compact header with task identity, run identity, status and actions. Details shows the selected run metadata, instructions and history. Update plan opens a draft from the same Analysis result and keeps submission explicit.
+
+Stage review compares recorded predecessor pairs with the latest committed task results and flags downstream stages as outdated. Update plan opens a draft against the latest Analysis and stays explicit. The selected tab labels the panel. Its summary shows bold Task ID, Run ID and Status labels.
+
+Analysis and Architecture now use Do Analysis and Design Solution on their own tabs. A saved result adds (Update). Each action opens a draft for explicit submission.
+
+Execution List shows the linked Agent Task ID when the creator-scoped response includes it, or an em dash when it is absent. The existing coding TaskId remains available to existing consumers. Offline checks covered linked, omitted and 64-bit IDs.
+
+Development now opens an explicit Generate confirmation for the exact current Architecture run, result and Git revision. It submits a task-bound DeveloperAgent run using the existing AgentService command contract. The UI locks stale confirmations and preserves earlier stage results.

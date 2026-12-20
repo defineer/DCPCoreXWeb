@@ -190,9 +190,13 @@ test('Agent Task saves independently and starts Analysis with its exact task ID'
     }
     if (url.pathname.endsWith('/getagentcommand')) {
       return route.fulfill({ json: url.searchParams.get('runId') === run.runId ? {
-        run: { ...run, state: 'Completed', agentDefinitionKey: 'AnalystAgent', taskId: run.runId },
+        run: { ...run, state: 'Completed', commandType: 'CodingCommand', agentDefinitionKey: 'AnalystAgent', taskId: run.runId },
         agentTaskId, resultId, answer: 'Reviewed requirements', history: [],
-      } : { run: plannedRun, history: [] } });
+      } : {
+        run: { ...plannedRun, state: 'Completed', commandType: 'CodingCommand', agentDefinitionKey: 'ArchitectAgent' },
+        agentTaskId, predecessorRunId: run.runId, predecessorResultId: resultId,
+        resultId: '1854459a-95d3-4892-af17-90b81d0a6144', answer: 'Reviewed plan', history: [],
+      } });
     }
     return route.fallback();
   });
@@ -202,10 +206,10 @@ test('Agent Task saves independently and starts Analysis with its exact task ID'
   await page.getByRole('textbox', { name: 'Original request' }).fill(draft.originalRequest);
   await page.getByRole('button', { name: 'Create Task' }).click();
   await expect(page).toHaveURL(/agentcommand\?agentTaskId=9007199254740993/);
-  await expect(page.getByRole('button', { name: 'Start Analysis' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Do Analysis' })).toBeEnabled();
   for (const viewport of [{ width: 667, height: 375 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(viewport);
-    await expect(page.getByRole('button', { name: 'Start Analysis' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Do Analysis' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
   }
   await page.setViewportSize({ width: 390, height: 844 });
@@ -215,16 +219,96 @@ test('Agent Task saves independently and starts Analysis with its exact task ID'
   await expect(page.getByText(draft.originalRequest, { exact: true })).toBeVisible();
   expect(reads).toBeGreaterThanOrEqual(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.getByRole('button', { name: 'Start Analysis' }).click();
+  await page.getByRole('button', { name: 'Do Analysis' }).click();
   await expect(page).toHaveURL(/agentexecutiondetail\?runId=91/);
   expect(starts).toBe(1);
-  await page.getByRole('button', { name: 'Plan from this result' }).click();
+  await expect(page.getByRole('tabpanel').getByRole('button', { name: 'Do Analysis (Update)' })).toBeVisible();
+  await expect(page.getByRole('tabpanel').getByRole('button', { name: 'Design Solution' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Architecture' }).click();
+  await page.getByRole('button', { name: 'Design Solution', exact: true }).click();
   await expect(page.getByText('Reviewed requirements', { exact: true })).toBeVisible();
   expect(starts).toBe(1);
-  await page.getByRole('button', { name: 'Submit Plan' }).click();
+  await page.getByRole('button', { name: 'Design Solution', exact: true }).click();
   await expect(page).toHaveURL(/agentexecutiondetail\?runId=92/);
+  const stageReview = page.getByRole('tabpanel');
+  await expect(page.getByRole('tab', { name: 'Architecture' })).toHaveAttribute('aria-selected', 'true');
+  await expect(stageReview.getByText('Reviewed plan', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Analysis' }).click();
+  await expect(stageReview.getByText('Reviewed requirements', { exact: true })).toBeVisible();
+  await expect(page.getByRole('table', { name: 'History' })).toHaveCount(0);
+  await stageReview.getByRole('button', { name: 'Details', exact: true }).click();
+  const details = page.getByRole('dialog');
+  await expect(details.getByText(resultId, { exact: true })).toBeVisible();
+  await details.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('tab', { name: 'Architecture' }).click();
+  await expect(stageReview.getByText('Reviewed plan', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Development' }).click();
+  await expect(stageReview.getByText('No run is recorded for this stage in the selected execution chain.')).toBeVisible();
+  await page.getByRole('tab', { name: 'Development' }).press('ArrowLeft');
+  await expect(stageReview.getByText('Reviewed plan', { exact: true })).toBeVisible();
+  await stageReview.getByRole('button', { name: 'Design Solution (Update)', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Requested changes' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Design Solution (Update)', exact: true })).toBeVisible();
   expect(starts).toBe(2);
 });
+
+for (const revisedStage of ['Analysis', 'Architecture'] as const) {
+  test('marks downstream task results outdated when ' + revisedStage + ' changes', async ({ page }) => {
+    await mockApi(page, { customerId: 0, agentCommands: true });
+    const analysisId = '7314dde0-92d4-4b06-88ea-328ca6bd0571';
+    const planId = '1854459a-95d3-4892-a012-010a012f6412';
+    const revisedId = '39cb5f80-38d2-4a5b-9963-5187e6ce5819';
+    const base = { state: 'Completed', stateRevision: '3', acceptedAtUtc: '2026-12-20T10:00:00Z',
+      commandType: 'CodingCommand', taskId: '21', productKeyName: 'DCPCoreX', productVersion: '1.0' };
+    const analysis = { run: { ...base, runId: '21', agentDefinitionKey: 'AnalystAgent' },
+      agentTaskId: '1', resultId: analysisId, answer: 'Original analysis', history: [] };
+    const plan = { run: { ...base, runId: '22', agentDefinitionKey: 'ArchitectAgent' },
+      agentTaskId: '1', resultId: planId, predecessorRunId: '21', predecessorResultId: analysisId,
+      answer: 'Original plan', history: [] };
+    const revisedAnalysis = revisedStage === 'Analysis';
+    let submissions = 0;
+    await page.route('**/api/agent/**', route => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/submitagentcommand')) {
+        submissions++;
+        return route.abort();
+      }
+      if (url.pathname.endsWith('/getagenttask')) return route.fulfill({ json: {
+        agentTaskId: '1', originalRequest: 'Original request', productKeyName: 'DCPCoreX', productVersion: '1.0',
+      } });
+      if (!url.pathname.endsWith('/getagentcommand')) return route.fallback();
+      const id = url.searchParams.get('runId');
+      if (id === '21') return route.fulfill({ json: analysis });
+      if (id === '22') return route.fulfill({ json: plan });
+      if (id === '24') return route.fulfill({ json: {
+        ...analysis, run: { ...analysis.run, runId: '24' }, resultId: revisedId, answer: 'Revised analysis',
+      } });
+      return route.fulfill({ json: {
+        run: { ...base, runId: '23', agentDefinitionKey: 'DeveloperAgent' },
+        agentTaskId: '1', predecessorRunId: '22', predecessorResultId: planId,
+        answer: 'Original implementation', history: [],
+        latestAnalysis: revisedAnalysis ? { runId: '24', resultId: revisedId } : { runId: '21', resultId: analysisId },
+        latestArchitecture: revisedAnalysis ? { runId: '22', resultId: planId } : { runId: '24', resultId: revisedId },
+      } });
+    });
+
+    await page.goto('/agentexecutiondetail?runId=23');
+    const panel = page.getByRole('tabpanel');
+    await expect(panel.getByText('Original implementation', { exact: true })).toBeVisible();
+    await expect(panel.getByRole('status')).toContainText('Outdated');
+    await page.getByRole('tab', { name: revisedAnalysis ? 'Architecture Outdated' : 'Architecture' }).click();
+    await expect(panel.getByText('Original plan', { exact: true })).toBeVisible();
+    if (revisedAnalysis) {
+      await expect(panel.getByRole('status')).toContainText('older Analysis');
+      await panel.getByRole('button', { name: 'Design Solution (Update)', exact: true }).click();
+      await expect(page).toHaveURL(/analysisRunId=24/);
+      await expect(page.getByText('Revised analysis', { exact: true })).toBeVisible();
+    } else {
+      await expect(panel.getByRole('status')).toHaveCount(0);
+    }
+    expect(submissions).toBe(0);
+  });
+}
 
 test('Agent Command switches coding properties and follows a specialist handoff', async ({ page }) => {
   await mockApi(page, { customerId: 0, agentCommands: true });

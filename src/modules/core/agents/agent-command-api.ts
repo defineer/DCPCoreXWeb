@@ -9,6 +9,7 @@ const runSchema = z.object({
   productKeyName: z.string().nullish(),
   productVersion: z.string().nullish(),
   taskId: z.string().nullish(),
+  agentTaskId: unsignedId.nullish(),
   stateRevision: unsignedId,
   state: z.enum(['Accepted', 'DispatchPending', 'WorkerAccepted', 'Running', 'CancelPending',
     'Canceled', 'Completed', 'Failed', 'Unknown']),
@@ -24,9 +25,12 @@ const historySchema = z.object({
   occurredAtUtc: z.string(),
   reasonCode: z.string().nullish(),
 });
+const stageResultSchema = z.object({ runId: unsignedId, resultId: z.string() });
 const detailSchema = z.object({
   run: runSchema,
   agentTaskId: unsignedId.nullish(),
+  latestAnalysis: stageResultSchema.nullish(),
+  latestArchitecture: stageResultSchema.nullish(),
   resultId: z.string().nullish(),
   instructions: z.string().nullish(),
   predecessorRunId: unsignedId.nullish(),
@@ -47,6 +51,7 @@ const reviewSchema = z.object({
 export type CodingChange = z.infer<typeof changeSchema>;
 export type ReviewAction = 'ApproveAndMergeCodingAssignment' | 'RejectCodingAssignment' | 'PushCodingVersionBranch';
 
+export type AgentCommandDetail = z.infer<typeof detailSchema>;
 export type AgentRun = z.infer<typeof runSchema>;
 export type AgentRunHistory = z.infer<typeof historySchema>;
 
@@ -80,6 +85,7 @@ export type CodingContext = {
   taskId: string;
   predecessorRunId?: string;
   predecessorResultId?: string;
+  revision?: string;
 };
 
 export type CommandDraft = { instructions: string } & (

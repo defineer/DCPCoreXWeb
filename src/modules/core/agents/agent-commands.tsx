@@ -11,9 +11,10 @@ import { Button, SelectField, TextAreaField, WorkspaceIcon } from '@/shared/ui/p
 import { Toolbar } from '@/shared/ui/toolbar';
 import { toast } from '@/shared/ui/toasts';
 import { activeAgentStates, agentRunPageSize, getAgentCommand, listAgentCommands, maxAgentCommandLength,
-  stopAgentCommand, submitAgentCommand, type AgentRun, type AgentRunHistory, type CommandDraft } from './agent-command-api';
+  stopAgentCommand, submitAgentCommand, type AgentCommandDetail, type AgentRun, type AgentRunHistory, type CommandDraft } from './agent-command-api';
 import { agentActions, agentPages } from './agent-permissions';
 import { AgentTaskEntry } from './agent-task-entry';
+import { AgentTaskStages, agentStageIndex } from './agent-task-stages';
 import { CodingChanges } from './coding-changes';
 import { CodingCommandProperties, validCodingContext } from './coding-command-properties';
 
@@ -127,7 +128,8 @@ export function AgentCommand() {
           allowed: canPage(agentPages.list), run: () => navigate(executionListPath) },
       ]} />
       {taskId !== null ? <AgentTaskEntry key={taskParams.toString()} taskId={taskId} canSubmit={canCreateTask}
-        analysisRunId={analysisRunId} analysisResultId={analysisResultId}
+        analysisRunId={analysisRunId} analysisResultId={analysisResultId} updatePlan={taskParams.get('planUpdate') === '1'}
+        updateAnalysis={taskParams.get('analysisUpdate') === '1'}
         onSaved={agentTaskId => setTaskParams({ agentTaskId }, { replace: true })}
         onClose={() => setTaskParams({})}
         onStarted={runId => {
@@ -185,15 +187,19 @@ export function AgentExecutionList() {
     { key: 'agent', title: t('Agent.Command.Agent'), render: run => label(run.agentDefinitionKey) },
     { key: 'product', title: t('Agent.Command.Product'), render: run => run.productKeyName ?? '—' },
     { key: 'version', title: t('Agent.Command.Version'), render: run => run.productVersion ?? '—' },
-    { key: 'task', title: t('Agent.Command.Task'), render: run => run.taskId ?? '—' },
+    { key: 'task', title: t('Agent.Command.Task'), render: run => run.agentTaskId ?? '—' },
     { key: 'duration', title: t('Agent.Command.Duration'), render: duration },
     { key: 'accepted', title: t('Agent.Execution.Accepted'), render: run => date(run.acceptedAtUtc) },
     { key: 'started', title: t('Agent.Execution.Started'), render: run => date(run.startedAtUtc) },
     { key: 'completed', title: t('Agent.Execution.Completed'), render: run => date(run.completedAtUtc) },
   ];
+  const viewLabel = t('Agent.Execution.Open');
   if (canPage(agentPages.detail)) columns.push({
-    key: 'view', title: t('Agent.Execution.Open'), render: run =>
-      <Button onClick={() => navigate(executionPath(run.runId))}>{t('Agent.Execution.Open')}</Button>,
+    key: 'view', title: '', width: '3.25rem', render: run =>
+      <Button className="size-9 px-0" aria-label={viewLabel} title={viewLabel}
+        onClick={() => navigate(executionPath(run.runId))}>
+        <WorkspaceIcon name="view" />
+      </Button>,
   });
 
   return <Page id="AgentExecutionList" title={t('Agent.Execution.Title')}>
@@ -242,11 +248,12 @@ export function AgentExecutionDetail() {
   const polling = !!run && (activeAgentStates.has(run.state) || run.state === 'CancelPending');
   const refresh = result.refresh;
 
+  const refreshTask = !!data?.agentTaskId;
   useEffect(() => {
-    if (!polling) return;
-    const tick = window.setInterval(refresh, 5000);
+    if (!polling && !refreshTask) return;
+    const tick = window.setInterval(refresh, polling ? 5000 : 15000);
     return () => window.clearInterval(tick);
-  }, [polling, refresh]);
+  }, [polling, refresh, refreshTask]);
 
   async function stop() {
     if (!run || !canStop || stopInProgress.current) return;
@@ -272,6 +279,49 @@ export function AgentExecutionDetail() {
     { key: 'revision', title: t('Agent.Execution.Revision'), render: item => item.stateRevision },
     { key: 'reason', title: t('Agent.Execution.Reason'), render: item => item.reasonCode ?? '—' },
   ];
+  const linkedTaskId = data?.agentTaskId && agentStageIndex(run?.agentDefinitionKey) >= 0 ? data.agentTaskId : null;
+
+  function runMetadata(detail: AgentCommandDetail) {
+    const item = detail.run;
+    return <>
+      <DefinitionList items={[
+        [t('Agent.Execution.Run'), item.runId],
+        [t('Status', undefined, 'Core'), t('Agent.Execution.State.' + item.state)],
+        [t('Agent.Command.Type'), label(item.commandType)],
+        [t('Agent.Command.Agent'), label(item.agentDefinitionKey)],
+        [t('Agent.Command.Duration'), duration(item)],
+        [t('Agent.Execution.Reason'), item.outcomeCode ?? '—'],
+        [t('Agent.Execution.Accepted'), date(item.acceptedAtUtc)],
+        [t('Agent.Execution.Started'), date(item.startedAtUtc)],
+        [t('Agent.Execution.Completed'), date(item.completedAtUtc)],
+      ]} />
+      {item.commandType === 'CodingCommand' && <DefinitionList items={[
+        [t('Agent.Command.Product'), item.productKeyName],
+        [t('Agent.Command.Version'), item.productVersion],
+        [t('Agent.Command.Task'), item.taskId],
+        [t('Agent.Command.Commit'), detail.revision],
+        [t('Agent.Command.Predecessor'), detail.predecessorRunId],
+        [t('Agent.Command.SourceResult'), detail.predecessorResultId],
+        [t('Agent.Command.Result'), detail.resultId],
+      ]} />}
+    </>;
+  }
+
+  function runInstructions(detail: AgentCommandDetail) {
+    return detail.instructions && <PageGroup title={t('Agent.Command.Instructions')}>
+      <div className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm">{detail.instructions}</div>
+    </PageGroup>;
+  }
+
+  function runHistory(detail: AgentCommandDetail) {
+    return <PageGroup title={t('Agent.Execution.History')}>
+      <DataTable label={t('Agent.Execution.History')} rows={detail.history} columns={columns}
+        rowId={event => [event.stateRevision, event.eventType, event.occurredAtUtc].join('/')} resizable />
+    </PageGroup>;
+  }
+
+  const stopAction = canStop && <Button onClick={() => void stop()}>{t('Agent.Execution.Stop')}</Button>;
+
   return <Page id="AgentExecutionDetail" title={t('Agent.Execution.Detail')}>
     {!allowed ? <StatusPanel kind="denied" /> : <>
       <Toolbar operation="AgentExecutionDetail" actions={[
@@ -282,51 +332,33 @@ export function AgentExecutionDetail() {
       {!validId ? <StatusPanel kind="empty" />
         : result.state === 'error' ? <StatusPanel kind="error" error={result.error} retry={refresh} />
         : !data || !run ? <StatusPanel kind="loading" /> : <>
-          <PageGroup title={t('Agent.Execution.Detail')}>
-            <DefinitionList items={[
-              [t('Agent.Execution.Run'), run.runId],
-              [t('Status', undefined, 'Core'), t('Agent.Execution.State.' + run.state)],
-              [t('Agent.Command.Type'), label(run.commandType)],
-              [t('Agent.Command.Agent'), label(run.agentDefinitionKey)],
-              [t('Agent.Command.Duration'), duration(run)],
-              [t('Agent.Execution.Reason'), run.outcomeCode ?? '—'],
-              [t('Agent.Execution.Accepted'), date(run.acceptedAtUtc)],
-              [t('Agent.Execution.Started'), date(run.startedAtUtc)],
-              [t('Agent.Execution.Completed'), date(run.completedAtUtc)],
-            ]} />
-            {run.commandType === 'CodingCommand' && <DefinitionList items={[
-              [t('Agent.Command.Product'), run.productKeyName],
-              [t('Agent.Command.Version'), run.productVersion],
-              [t('Agent.Command.Task'), run.taskId],
-              [t('Agent.Command.Commit'), data.revision],
-              [t('Agent.Command.Predecessor'), data.predecessorRunId],
-              [t('Agent.Command.SourceResult'), data.predecessorResultId],
-              [t('Agent.Command.Result'), data.resultId],
-            ]} />}
-            {data.agentTaskId && data.resultId && run.state === 'Completed' && run.agentDefinitionKey === 'AnalystAgent' &&
-              canPage(agentPages.command) && canAction(agentPages.command, agentActions.submit) &&
-              <Button onClick={() => navigate(withQuery('/agentcommand', {
-                agentTaskId: data.agentTaskId!, analysisRunId: run.runId, analysisResultId: data.resultId!,
-              }))}>{t('Agent.Task.PlanFromResult')}</Button>}
-            {canStop && <Button onClick={() => void stop()}>{t('Agent.Execution.Stop')}</Button>}
+          {linkedTaskId ? <>
+            <AgentTaskStages key={run.runId} current={data} taskId={linkedTaskId} currentActions={stopAction}
+              canStartStage={canPage(agentPages.command) && canAction(agentPages.command, agentActions.submit)}
+              renderDetails={detail => <div className="grid gap-3">
+                {runMetadata(detail)}
+                {runInstructions(detail)}
+                {runHistory(detail)}
+              </div>} />
             {failure != null && <StatusPanel kind="error" error={failure} />}
-          </PageGroup>
+          </> : <PageGroup title={t('Agent.Execution.Detail')}>
+            {runMetadata(data)}
+            {stopAction}
+            {failure != null && <StatusPanel kind="error" error={failure} />}
+          </PageGroup>}
           {run.state === 'Completed' && run.commandType === 'CodingCommand' && run.agentDefinitionKey === 'DeveloperAgent' &&
             <CodingChanges key={run.runId} run={run} refresh={refresh} />}
-          {data.instructions && <PageGroup title={t('Agent.Command.Instructions')}>
-            <div className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm">{data.instructions}</div>
-          </PageGroup>}
-          <PageGroup title={t('Agent.Execution.Answer')}>
-            {data.answer ? <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-3 text-sm">
-              {data.answer}
-            </div> : <p className="text-sm text-muted-foreground">
-              {t(polling ? 'Agent.Execution.NoAnswer' : 'Agent.Execution.AnswerUnavailable')}
-            </p>}
-          </PageGroup>
-          <PageGroup title={t('Agent.Execution.History')}>
-            <DataTable label={t('Agent.Execution.History')} rows={data.history} columns={columns}
-              rowId={event => [event.stateRevision, event.eventType, event.occurredAtUtc].join('/')} resizable />
-          </PageGroup>
+          {!linkedTaskId && <>
+            {runInstructions(data)}
+            <PageGroup title={t('Agent.Execution.Answer')}>
+              {data.answer ? <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-3 text-sm">
+                {data.answer}
+              </div> : <p className="text-sm text-muted-foreground">
+                {t(polling ? 'Agent.Execution.NoAnswer' : 'Agent.Execution.AnswerUnavailable')}
+              </p>}
+            </PageGroup>
+            {runHistory(data)}
+          </>}
         </>}
     </>}
   </Page>;

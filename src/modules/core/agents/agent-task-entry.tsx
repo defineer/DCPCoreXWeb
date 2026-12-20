@@ -12,10 +12,12 @@ function validId(id: string) {
   return /^[1-9][0-9]{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n;
 }
 
-export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, canSubmit, onSaved, onStarted, onClose }: {
+export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, updatePlan, updateAnalysis, canSubmit, onSaved, onStarted, onClose }: {
   taskId: string;
   analysisRunId: string | null;
   analysisResultId: string | null;
+  updatePlan: boolean;
+  updateAnalysis: boolean;
   canSubmit: boolean;
   onSaved: (taskId: string) => void;
   onStarted: (runId: string) => void;
@@ -25,12 +27,17 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, canSub
   const { t } = useGlobalization();
   const [draft, setDraft] = useState({ originalRequest: '', productKeyName: 'DCPCoreX', productVersion: '1.0' });
   const [failure, setFailure] = useState<unknown>();
+  const [planChanges, setPlanChanges] = useState('');
   const [pending, setPending] = useState(false);
   const [started, setStarted] = useState(false);
   const saving = useRef(false);
   const requestKey = useRef<string | undefined>(undefined);
   const validTaskId = validId(taskId);
   const planning = analysisRunId !== null || analysisResultId !== null;
+  const actionLabel = t(planning ? 'Agent.Task.DesignSolution' : 'Agent.Task.StartAnalysis');
+  const updating = planning ? updatePlan : updateAnalysis;
+  const planInstructions = t('Agent.Task.PlanInstructions');
+  const changeHeading = '\n\n' + t('Agent.Task.PlanChanges') + '\n';
   const loadAnalysis = useCallback((signal: AbortSignal) => analysisRunId && validId(analysisRunId) && analysisResultId
     ? getAgentCommand(http, analysisRunId, signal)
     : Promise.resolve(undefined), [analysisResultId, analysisRunId, http]);
@@ -72,7 +79,7 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, canSub
     try {
       const run = await submitAgentCommand(http, key, {
         type: 'CodingCommand', agent: planning ? 'ArchitectAgent' : 'AnalystAgent',
-        instructions: planning ? t('Agent.Task.PlanInstructions') : task.originalRequest,
+        instructions: planning ? planInstructions + (updatePlan && planChanges.trim() ? changeHeading + planChanges.trim() : '') : task.originalRequest,
         context: {
           agentTaskId: task.agentTaskId, productKeyName: task.productKeyName, productVersion: task.productVersion,
           taskId: planning ? analysis?.run.taskId ?? '' : '',
@@ -106,17 +113,20 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, canSub
         {planning && analysisResult.state === 'loading' && <StatusPanel kind="loading" />}
         {planning && analysisResult.state === 'error' && <StatusPanel kind="error" error={analysisResult.error} />}
         {planning && analysisResult.state === 'ready' && !validAnalysis && <StatusPanel kind="missing" />}
-        {planning && validAnalysis && <PageGroup title={t('Agent.Task.PlanFromResult')}>
+        {planning && validAnalysis && <PageGroup title={t('Agent.Task.Stage.Architecture')}>
           <DefinitionList items={[
             [t('Agent.Command.Predecessor'), analysisRunId],
             [t('Agent.Command.SourceResult'), analysisResultId],
           ]} />
+          {updatePlan && <TextAreaField label={t('Agent.Task.PlanChanges')} value={planChanges} rows={3}
+            maxLength={maxAgentCommandLength - planInstructions.length - changeHeading.length} readOnly={pending || started}
+            onChange={value => { setPlanChanges(value); setFailure(undefined); requestKey.current = undefined; }} />}
           <div className="max-h-80 overflow-auto whitespace-pre-wrap break-words">{analysis?.answer}</div>
         </PageGroup>}
         {failure != null && <StatusPanel kind="error" error={failure} />}
         <Button type="button" variant="primary" disabled={!canSubmit || pending || started || (planning && !validAnalysis)}
           onClick={() => void startStage()}>
-          {t(planning ? 'Agent.Task.SubmitPlan' : 'Agent.Task.StartAnalysis')}
+          {updating ? t('Agent.Task.UpdateAction', { action: actionLabel }) : actionLabel}
         </Button>
       </>}
     </> : <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void create(); }}>
