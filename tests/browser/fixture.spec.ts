@@ -153,6 +153,8 @@ test('Agent Task saves independently and starts Analysis with its exact task ID'
   const draft = { originalRequest: 'Review the search requirements', productKeyName: 'DCPCoreX', productVersion: '1.0' };
   const agentTaskId = '9007199254740993';
   const run = { runId: '91', state: 'Accepted', stateRevision: '1', acceptedAtUtc: '2026-12-20T10:00:00Z' };
+  const resultId = '7314dde0-92d4-4b06-88ea-328ca6bd0571';
+  const plannedRun = { ...run, runId: '92' };
   let creates = 0;
   let reads = 0;
   let starts = 0;
@@ -172,14 +174,26 @@ test('Agent Task saves independently and starts Analysis with its exact task ID'
     }
     if (url.pathname.endsWith('/submitagentcommand')) {
       expect(request.headers()['x-dcp-csrf']).toBe(signedIn.csrfToken);
-      expect(request.postDataJSON()).toMatchObject({
-        agentDefinitionKey: 'AnalystAgent', instructions: draft.originalRequest,
-        taskContext: { agentTaskId, productKeyName: draft.productKeyName, productVersion: draft.productVersion },
-      });
       starts++;
-      return route.fulfill({ status: 202, json: run });
+      if (starts === 1) {
+        expect(request.postDataJSON()).toMatchObject({
+          agentDefinitionKey: 'AnalystAgent', instructions: draft.originalRequest,
+          taskContext: { agentTaskId, productKeyName: draft.productKeyName, productVersion: draft.productVersion },
+        });
+        return route.fulfill({ status: 202, json: run });
+      }
+      expect(request.postDataJSON()).toMatchObject({
+        agentDefinitionKey: 'ArchitectAgent',
+        taskContext: { agentTaskId, taskId: run.runId, predecessorRunId: run.runId, predecessorResultId: resultId },
+      });
+      return route.fulfill({ status: 202, json: plannedRun });
     }
-    if (url.pathname.endsWith('/getagentcommand')) return route.fulfill({ json: { run, history: [] } });
+    if (url.pathname.endsWith('/getagentcommand')) {
+      return route.fulfill({ json: url.searchParams.get('runId') === run.runId ? {
+        run: { ...run, state: 'Completed', agentDefinitionKey: 'AnalystAgent', taskId: run.runId },
+        agentTaskId, resultId, answer: 'Reviewed requirements', history: [],
+      } : { run: plannedRun, history: [] } });
+    }
     return route.fallback();
   });
 
@@ -204,6 +218,12 @@ test('Agent Task saves independently and starts Analysis with its exact task ID'
   await page.getByRole('button', { name: 'Start Analysis' }).click();
   await expect(page).toHaveURL(/agentexecutiondetail\?runId=91/);
   expect(starts).toBe(1);
+  await page.getByRole('button', { name: 'Plan from this result' }).click();
+  await expect(page.getByText('Reviewed requirements', { exact: true })).toBeVisible();
+  expect(starts).toBe(1);
+  await page.getByRole('button', { name: 'Submit Plan' }).click();
+  await expect(page).toHaveURL(/agentexecutiondetail\?runId=92/);
+  expect(starts).toBe(2);
 });
 
 test('Agent Command switches coding properties and follows a specialist handoff', async ({ page }) => {

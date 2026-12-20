@@ -5,11 +5,17 @@ import { useResource } from '@/shared/resource';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, Field, TextAreaField } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
-import { createAgentTask, getAgentTask, maxAgentCommandLength, submitAgentCommand } from './agent-command-api';
+import { createAgentTask, getAgentCommand, getAgentTask, maxAgentCommandLength, submitAgentCommand } from './agent-command-api';
 import { validCodingContext } from './coding-command-properties';
 
-export function AgentTaskEntry({ taskId, canSubmit, onSaved, onStarted, onClose }: {
+function validId(id: string) {
+  return /^[1-9][0-9]{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n;
+}
+
+export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, canSubmit, onSaved, onStarted, onClose }: {
   taskId: string;
+  analysisRunId: string | null;
+  analysisResultId: string | null;
   canSubmit: boolean;
   onSaved: (taskId: string) => void;
   onStarted: (runId: string) => void;
@@ -23,7 +29,15 @@ export function AgentTaskEntry({ taskId, canSubmit, onSaved, onStarted, onClose 
   const [started, setStarted] = useState(false);
   const saving = useRef(false);
   const requestKey = useRef<string | undefined>(undefined);
-  const validTaskId = /^[1-9][0-9]{0,18}$/.test(taskId) && BigInt(taskId) <= 9223372036854775807n;
+  const validTaskId = validId(taskId);
+  const planning = analysisRunId !== null || analysisResultId !== null;
+  const loadAnalysis = useCallback((signal: AbortSignal) => analysisRunId && validId(analysisRunId) && analysisResultId
+    ? getAgentCommand(http, analysisRunId, signal)
+    : Promise.resolve(undefined), [analysisResultId, analysisRunId, http]);
+  const analysisResult = useResource(loadAnalysis);
+  const analysis = analysisResult.state === 'ready' ? analysisResult.data : undefined;
+  const validAnalysis = analysis?.agentTaskId === taskId && analysis.resultId === analysisResultId &&
+    analysis.run.state === 'Completed' && analysis.run.agentDefinitionKey === 'AnalystAgent' && !!analysis.run.taskId;
   const load = useCallback((signal: AbortSignal) => validTaskId
     ? getAgentTask(http, taskId, signal)
     : Promise.resolve(undefined), [http, taskId, validTaskId]);
@@ -48,8 +62,8 @@ export function AgentTaskEntry({ taskId, canSubmit, onSaved, onStarted, onClose 
     }
   }
 
-  async function startAnalysis() {
-    if (!task || !canSubmit || started || saving.current) return;
+  async function startStage() {
+    if (!task || !canSubmit || started || saving.current || (planning && !validAnalysis)) return;
     saving.current = true;
     setPending(true);
     setFailure(undefined);
@@ -57,10 +71,13 @@ export function AgentTaskEntry({ taskId, canSubmit, onSaved, onStarted, onClose 
     requestKey.current = key;
     try {
       const run = await submitAgentCommand(http, key, {
-        type: 'CodingCommand', agent: 'AnalystAgent', instructions: task.originalRequest,
+        type: 'CodingCommand', agent: planning ? 'ArchitectAgent' : 'AnalystAgent',
+        instructions: planning ? t('Agent.Task.PlanInstructions') : task.originalRequest,
         context: {
-          agentTaskId: task.agentTaskId, productKeyName: task.productKeyName,
-          productVersion: task.productVersion, taskId: '',
+          agentTaskId: task.agentTaskId, productKeyName: task.productKeyName, productVersion: task.productVersion,
+          taskId: planning ? analysis?.run.taskId ?? '' : '',
+          predecessorRunId: planning ? analysisRunId ?? undefined : undefined,
+          predecessorResultId: planning ? analysisResultId ?? undefined : undefined,
         },
       });
       setStarted(true);
@@ -86,9 +103,20 @@ export function AgentTaskEntry({ taskId, canSubmit, onSaved, onStarted, onClose 
           [t('Agent.Command.Version'), task.productVersion],
           [t('Agent.Task.OriginalRequest'), <span className="whitespace-pre-wrap break-words">{task.originalRequest}</span>],
         ]} />
+        {planning && analysisResult.state === 'loading' && <StatusPanel kind="loading" />}
+        {planning && analysisResult.state === 'error' && <StatusPanel kind="error" error={analysisResult.error} />}
+        {planning && analysisResult.state === 'ready' && !validAnalysis && <StatusPanel kind="missing" />}
+        {planning && validAnalysis && <PageGroup title={t('Agent.Task.PlanFromResult')}>
+          <DefinitionList items={[
+            [t('Agent.Command.Predecessor'), analysisRunId],
+            [t('Agent.Command.SourceResult'), analysisResultId],
+          ]} />
+          <div className="max-h-80 overflow-auto whitespace-pre-wrap break-words">{analysis?.answer}</div>
+        </PageGroup>}
         {failure != null && <StatusPanel kind="error" error={failure} />}
-        <Button type="button" variant="primary" disabled={!canSubmit || pending || started} onClick={() => void startAnalysis()}>
-          {t('Agent.Task.StartAnalysis')}
+        <Button type="button" variant="primary" disabled={!canSubmit || pending || started || (planning && !validAnalysis)}
+          onClick={() => void startStage()}>
+          {t(planning ? 'Agent.Task.SubmitPlan' : 'Agent.Task.StartAnalysis')}
         </Button>
       </>}
     </> : <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void create(); }}>

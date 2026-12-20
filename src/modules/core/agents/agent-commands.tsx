@@ -78,6 +78,8 @@ export function AgentCommand() {
   const allowed = useAgentPageAccess(agentPages.command);
   const [taskParams, setTaskParams] = useSearchParams();
   const taskId = taskParams.get('agentTaskId');
+  const analysisRunId = taskParams.get('analysisRunId');
+  const analysisResultId = taskParams.get('analysisResultId');
   const canCreateTask = allowed && canAction(agentPages.command, agentActions.submit);
   const [draft, setDraft] = useState<CommandDraft>(emptyCommand);
   const { instructions } = draft;
@@ -124,7 +126,8 @@ export function AgentCommand() {
         { key: 'executions', label: t('Agent.Execution.Title'), icon: <WorkspaceIcon name="search" />,
           allowed: canPage(agentPages.list), run: () => navigate(executionListPath) },
       ]} />
-      {taskId !== null ? <AgentTaskEntry key={taskId} taskId={taskId} canSubmit={canCreateTask}
+      {taskId !== null ? <AgentTaskEntry key={taskParams.toString()} taskId={taskId} canSubmit={canCreateTask}
+        analysisRunId={analysisRunId} analysisResultId={analysisResultId}
         onSaved={agentTaskId => setTaskParams({ agentTaskId }, { replace: true })}
         onClose={() => setTaskParams({})}
         onStarted={runId => {
@@ -300,6 +303,11 @@ export function AgentExecutionDetail() {
               [t('Agent.Command.SourceResult'), data.predecessorResultId],
               [t('Agent.Command.Result'), data.resultId],
             ]} />}
+            {data.agentTaskId && data.resultId && run.state === 'Completed' && run.agentDefinitionKey === 'AnalystAgent' &&
+              canPage(agentPages.command) && canAction(agentPages.command, agentActions.submit) &&
+              <Button onClick={() => navigate(withQuery('/agentcommand', {
+                agentTaskId: data.agentTaskId!, analysisRunId: run.runId, analysisResultId: data.resultId!,
+              }))}>{t('Agent.Task.PlanFromResult')}</Button>}
             {canStop && <Button onClick={() => void stop()}>{t('Agent.Execution.Stop')}</Button>}
             {failure != null && <StatusPanel kind="error" error={failure} />}
           </PageGroup>

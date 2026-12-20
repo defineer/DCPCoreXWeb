@@ -26,6 +26,7 @@ const historySchema = z.object({
 });
 const detailSchema = z.object({
   run: runSchema,
+  agentTaskId: unsignedId.nullish(),
   resultId: z.string().nullish(),
   instructions: z.string().nullish(),
   predecessorRunId: unsignedId.nullish(),
