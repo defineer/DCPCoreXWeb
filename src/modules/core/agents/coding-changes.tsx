@@ -8,18 +8,21 @@ import { useDialogManager } from '@/shared/ui/dialog-manager';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
-import { getCodingChanges, reviewCodingAssignment, type AgentRun, type CodingChange, type ReviewAction } from './agent-command-api';
+import { getCodingChanges, reviewCodingAssignment, type AgentRun, type CodingChange } from './agent-command-api';
+import { agentActions, agentPages } from './agent-permissions';
 
 const actions = [
-  ['Merge', 'ApproveAndMergeCodingAssignment', 'canMerge'],
-  ['Reject', 'RejectCodingAssignment', 'canReject'],
-  ['Push', 'PushCodingVersionBranch', 'canPush'],
+  { label: 'Merge', action: 'ApproveAndMergeCodingAssignment', grant: agentActions.merge, allowed: 'canMerge' },
+  { label: 'Reject', action: 'RejectCodingAssignment', grant: agentActions.reject, allowed: 'canReject' },
+  { label: 'Push', action: 'PushCodingVersionBranch', grant: agentActions.push, allowed: 'canPush' },
 ] as const;
+
+type CodingAction = typeof actions[number];
 
 export function CodingChanges({ run, refresh }: { run: AgentRun; refresh: () => void }) {
   const { http } = useSession();
   const { canAction } = useWorkspace();
-  const { t } = useGlobalization();
+  const { t, number } = useGlobalization();
   const confirm = useDialogManager();
   const [failure, setFailure] = useState<unknown>();
   const [busy, setBusy] = useState(false);
@@ -33,8 +36,8 @@ export function CodingChanges({ run, refresh }: { run: AgentRun; refresh: () => 
     { key: 'type', title: t('Agent.Changes.Type'), render: file => t('Agent.Changes.' + file.changeType) },
   ];
 
-  async function submit(label: string, action: ReviewAction) {
-    if (!review || pending.current || !canAction('WebAgentExecutionDetail', 'Web' + action)) return;
+  async function submit({ label, action, grant }: CodingAction) {
+    if (!review || pending.current || !canAction(agentPages.detail, grant)) return;
     pending.current = true;
     setBusy(true);
     setFailure(undefined);
@@ -67,14 +70,14 @@ export function CodingChanges({ run, refresh }: { run: AgentRun; refresh: () => 
           [t('Agent.Changes.Head'), review.versionRevision],
           [t('Agent.Changes.Approval'), t('Agent.Changes.' + review.approvalStatus)],
           [t('Agent.Changes.Status'), t('Agent.Changes.' + review.status)],
-          [t('Agent.Changes.Files'), String(review.files.length)],
+          [t('Agent.Changes.Files'), number.format(review.files.length)],
         ]} />
         {review.files.length > 0 && <DataTable label={t('Agent.Changes.Files')} columns={columns}
           rows={review.files} rowId={file => file.path} resizable />}
         <div className="flex flex-wrap gap-2">
-          {actions.map(([label, action, allowed]) => canAction('WebAgentExecutionDetail', 'Web' + action) &&
-            <Button key={action} disabled={busy || !review[allowed]} onClick={() => void submit(label, action)}>
-              {t('Agent.Changes.' + label)}
+          {actions.map(item => canAction(agentPages.detail, item.grant) &&
+            <Button key={item.action} disabled={busy || !review[item.allowed]} onClick={() => void submit(item)}>
+              {t('Agent.Changes.' + item.label)}
             </Button>)}
         </div>
       </>}

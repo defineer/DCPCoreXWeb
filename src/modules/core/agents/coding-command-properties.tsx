@@ -6,6 +6,7 @@ import { useResource } from '@/shared/resource';
 import { PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, Field, SelectField } from '@/shared/ui/primitives';
 import { agentRunPageSize, getAgentCommand, listAgentCommands, type CodingContext } from './agent-command-api';
+import { agentPages } from './agent-permissions';
 
 const previousRole: Record<string, string> = {
   ArchitectAgent: 'AnalystAgent', DeveloperAgent: 'ArchitectAgent', TesterAgent: 'DeveloperAgent',
@@ -37,7 +38,7 @@ export function CodingCommandProperties({ agent, context, disabled, onChange }: 
         error={error(context.productVersion)} disabled={locked} onChange={productVersion => onChange({ ...context, productVersion })} />
       <Field label={t('Agent.Command.Task')} value={context.taskId} placeholder={t('Agent.Command.Auto')} maxLength={50}
         error={context.taskId ? error(context.taskId) : undefined} disabled={locked} onChange={taskId => onChange({ ...context, taskId })} />
-      {source && canPage('WebAgentExecutionList') && canPage('WebAgentExecutionDetail') &&
+      {source && canPage(agentPages.list) && canPage(agentPages.detail) &&
         <PredecessorPicker key={source} role={source} context={context} disabled={disabled} onChange={onChange} />}
     </div>
   </PageGroup>;
@@ -52,10 +53,16 @@ function PredecessorPicker({ role, context, disabled, onChange }: Props & { role
   const load = useCallback((signal: AbortSignal) => selected ? Promise.resolve([]) :
     listAgentCommands(http, cursor, signal), [http, cursor, selected]);
   const page = useResource(load);
-  const detail = useResource(useCallback((signal: AbortSignal) => selected && !context.predecessorResultId
-    ? getAgentCommand(http, selected, signal) : Promise.resolve(undefined), [http, selected, context.predecessorResultId]));
+  const loadDetail = useCallback((signal: AbortSignal) => selected && !context.predecessorResultId
+    ? getAgentCommand(http, selected, signal) : Promise.resolve(undefined), [http, selected, context.predecessorResultId]);
+  const detail = useResource(loadDetail);
   const data = detail.state === 'ready' ? detail.data : undefined;
   const run = data?.run;
+
+  function removePredecessor() {
+    onChange({ ...context, predecessorRunId: undefined, predecessorResultId: undefined });
+  }
+
   if (selected) {
     const usable = run?.runId === selected && run.state === 'Completed' && run.agentDefinitionKey === role &&
       run.commandType === 'CodingCommand' && run.productKeyName === context.productKeyName &&
@@ -67,23 +74,29 @@ function PredecessorPicker({ role, context, disabled, onChange }: Props & { role
         : usable ? <Button type="button" onClick={() => onChange({ ...context, predecessorResultId: usable })}>
           {t('Agent.Command.UseResult')}</Button>
         : <p role="alert">{t('Agent.Command.InvalidSource')}</p>)}
-      <Button type="button" disabled={disabled} onClick={() => onChange({ ...context, predecessorRunId: undefined,
-        predecessorResultId: undefined })}>{t('Agent.Command.Remove')}</Button>
+      <Button type="button" disabled={disabled} onClick={removePredecessor}>
+        {t('Agent.Command.Remove')}
+      </Button>
     </div>;
   }
   if (page.state === 'error') return <StatusPanel kind="error" error={page.error} retry={page.refresh} />;
   const rows = page.state === 'ready' ? page.data : [];
-  const matches = rows.filter(r => r.commandType === 'CodingCommand' && r.agentDefinitionKey === role &&
-    r.state === 'Completed' && r.productKeyName === context.productKeyName && r.productVersion === context.productVersion &&
-    r.taskId && (!context.taskId || context.taskId === r.taskId));
+  const matches = rows.filter(run => run.commandType === 'CodingCommand' && run.agentDefinitionKey === role &&
+    run.state === 'Completed' && run.productKeyName === context.productKeyName && run.productVersion === context.productVersion &&
+    run.taskId && (!context.taskId || context.taskId === run.taskId));
+
+  function selectPredecessor(id: string) {
+    const source = matches.find(run => run.runId === id);
+    if (source?.taskId) onChange({ ...context, taskId: source.taskId, predecessorRunId: id });
+  }
+
   return <div className="grid min-w-0 gap-2">
     <SelectField label={t('Agent.Command.Predecessor') + ' · ' + t('Agent.Command.' + role)} value=""
       disabled={disabled || !matches.length} options={[{ value: '', label: t('Agent.Command.Choose') },
-        ...matches.map(r => ({ value: r.runId, label: '#' + r.runId + ' · ' + r.taskId + ' · ' + date(r.completedAtUtc) }))]}
-      onChange={id => {
-        const source = matches.find(r => r.runId === id);
-        if (source?.taskId) onChange({ ...context, taskId: source.taskId, predecessorRunId: id });
-      }} />
+        ...matches.map(run => ({
+          value: run.runId, label: '#' + run.runId + ' · ' + run.taskId + ' · ' + date(run.completedAtUtc),
+        }))]}
+      onChange={selectPredecessor} />
     {!matches.length && page.state === 'ready' && <p className="text-sm text-muted-foreground">{t('Agent.Command.Unavailable')}</p>}
     <div className="flex flex-wrap gap-2">
       {cursor && <Button type="button" disabled={disabled} onClick={() => setCursors(cursors.slice(0, -1))}>{t('Agent.Execution.Previous')}</Button>}

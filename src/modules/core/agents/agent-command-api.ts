@@ -55,7 +55,25 @@ export const activeAgentStates = new Set<AgentRun['state']>(['Accepted', 'Dispat
 
 const endpoint = '/api/agent/';
 
+const agentTaskSchema = z.object({
+  agentTaskId: unsignedId,
+  originalRequest: z.string(),
+  productKeyName: z.string(),
+  productVersion: z.string(),
+});
+
+export type AgentTaskDraft = Pick<z.infer<typeof agentTaskSchema>, 'originalRequest' | 'productKeyName' | 'productVersion'>;
+
+export function createAgentTask(http: HttpClientManager, draft: AgentTaskDraft) {
+  return http.json(endpoint + 'createagenttask', agentTaskSchema, { method: 'POST', body: draft });
+}
+
+export function getAgentTask(http: HttpClientManager, agentTaskId: string, signal: AbortSignal) {
+  return http.json(withQuery(endpoint + 'getagenttask', { agentTaskId }), agentTaskSchema, { signal });
+}
+
 export type CodingContext = {
+  agentTaskId?: string;
   productKeyName: string;
   productVersion: string;
   taskId: string;

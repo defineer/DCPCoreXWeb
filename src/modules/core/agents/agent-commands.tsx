@@ -12,6 +12,8 @@ import { Toolbar } from '@/shared/ui/toolbar';
 import { toast } from '@/shared/ui/toasts';
 import { activeAgentStates, agentRunPageSize, getAgentCommand, listAgentCommands, maxAgentCommandLength,
   stopAgentCommand, submitAgentCommand, type AgentRun, type AgentRunHistory, type CommandDraft } from './agent-command-api';
+import { agentActions, agentPages } from './agent-permissions';
+import { AgentTaskEntry } from './agent-task-entry';
 import { CodingChanges } from './coding-changes';
 import { CodingCommandProperties, validCodingContext } from './coding-command-properties';
 
@@ -33,20 +35,32 @@ function AgentCommandCommonProperties({ draft, disabled, onChange }: {
   const { t, number } = useGlobalization();
   const coding = draft.type === 'CodingCommand';
   const agents = coding ? specialists : ['StandardGeneralAgent'];
+
+  function changeType(type: string) {
+    onChange(type === 'CodingCommand'
+      ? {
+        type, instructions: draft.instructions, agent: 'AnalystAgent',
+        context: { productKeyName: 'DCPCoreX', productVersion: '1.0', taskId: '' },
+      }
+      : { type: 'TextCommand', instructions: draft.instructions });
+  }
+
+  function changeAgent(agent: string) {
+    if (draft.type !== 'CodingCommand') return;
+    onChange({
+      ...draft, agent,
+      context: { ...draft.context, predecessorRunId: undefined, predecessorResultId: undefined },
+    });
+  }
+
   return <PageGroup title={t('Agent.Command.Common')}>
     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
       <SelectField label={t('Agent.Command.Type')} value={draft.type} disabled={disabled}
         options={['TextCommand', 'CodingCommand'].map(value => ({ value, label: t('Agent.Command.' + value) }))}
-        onChange={type => onChange(type === 'CodingCommand'
-          ? { type, instructions: draft.instructions, agent: 'AnalystAgent',
-            context: { productKeyName: 'DCPCoreX', productVersion: '1.0', taskId: '' } }
-          : { type: 'TextCommand', instructions: draft.instructions })} />
+        onChange={changeType} />
       <SelectField label={t('Agent.Command.Agent')} value={coding ? draft.agent : 'StandardGeneralAgent'}
         disabled={disabled || !coding} options={agents.map(value => ({ value, label: t('Agent.Command.' + value) }))}
-        onChange={agent => {
-          if (coding) onChange({ ...draft, agent, context: { ...draft.context,
-            predecessorRunId: undefined, predecessorResultId: undefined } });
-        }} />
+        onChange={changeAgent} />
     </div>
     <TextAreaField label={t('Agent.Command.Instructions')} value={draft.instructions} rows={6} readOnly={disabled}
       maxLength={maxAgentCommandLength} onChange={instructions => onChange({ ...draft, instructions })} />
@@ -61,14 +75,17 @@ export function AgentCommand() {
   const { canAction, canPage } = useWorkspace();
   const { t } = useGlobalization();
   const navigate = useNavigate();
-  const allowed = useAgentPageAccess('WebAgentCommand');
+  const allowed = useAgentPageAccess(agentPages.command);
+  const [taskParams, setTaskParams] = useSearchParams();
+  const taskId = taskParams.get('agentTaskId');
+  const canCreateTask = allowed && canAction(agentPages.command, agentActions.submit);
   const [draft, setDraft] = useState<CommandDraft>(emptyCommand);
   const { instructions } = draft;
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   const requestKey = useRef<string | undefined>(undefined);
   const sending = useRef(false);
-  const canSubmit = allowed && canAction('WebAgentCommand', 'WebSubmitAgentCommand') && !pending &&
+  const canSubmit = allowed && canAction(agentPages.command, agentActions.submit) && !pending &&
     instructions.trim().length > 0 && instructions.length <= maxAgentCommandLength &&
     (draft.type !== 'CodingCommand' || validCodingContext(draft.context));
 
@@ -90,7 +107,7 @@ export function AgentCommand() {
       requestKey.current = undefined;
       setDraft(emptyCommand);
       toast.success(t('Agent.Command.Submitted'));
-      if (canPage('WebAgentExecutionDetail')) navigate(executionPath(run.runId));
+      if (canPage(agentPages.detail)) navigate(executionPath(run.runId));
     } catch (error) {
       setFailure(error);
     } finally {
@@ -102,10 +119,17 @@ export function AgentCommand() {
   return <Page id="AgentCommand" title={t('Agent.Command.Title')}>
     {!allowed ? <StatusPanel kind="denied" /> : <>
       <Toolbar operation="AgentCommand" actions={[
+        { key: 'new-task', label: t('Agent.Task.New'), icon: <WorkspaceIcon name="add" />,
+          allowed: canCreateTask, run: () => setTaskParams({ agentTaskId: '' }) },
         { key: 'executions', label: t('Agent.Execution.Title'), icon: <WorkspaceIcon name="search" />,
-          allowed: canPage('WebAgentExecutionList'), run: () => navigate(executionListPath) },
+          allowed: canPage(agentPages.list), run: () => navigate(executionListPath) },
       ]} />
-      <form className="grid min-w-0 gap-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      {taskId !== null ? <AgentTaskEntry key={taskId} taskId={taskId} canSubmit={canCreateTask}
+        onSaved={agentTaskId => setTaskParams({ agentTaskId }, { replace: true })}
+        onClose={() => setTaskParams({})}
+        onStarted={runId => {
+          if (canPage(agentPages.detail)) navigate(executionPath(runId));
+        }} /> : <form className="grid min-w-0 gap-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
         <AgentCommandCommonProperties draft={draft} disabled={pending} onChange={edit} />
         {draft.type === 'CodingCommand' && <CodingCommandProperties agent={draft.agent} context={draft.context}
           disabled={pending} onChange={context => edit({ ...draft, context })} />}
@@ -118,7 +142,7 @@ export function AgentCommand() {
             {t('Agent.Command.Submit')}
           </Button>
         </div>
-      </form>
+      </form>}
     </>}
   </Page>;
 }
@@ -143,7 +167,7 @@ export function AgentExecutionList() {
   const { canPage } = useWorkspace();
   const { t, date } = useGlobalization();
   const navigate = useNavigate();
-  const allowed = useAgentPageAccess('WebAgentExecutionList');
+  const allowed = useAgentPageAccess(agentPages.list);
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors.at(-1);
   const load = useCallback((signal: AbortSignal) => allowed ? listAgentCommands(http, cursor, signal) : Promise.resolve([]),
@@ -164,7 +188,7 @@ export function AgentExecutionList() {
     { key: 'started', title: t('Agent.Execution.Started'), render: run => date(run.startedAtUtc) },
     { key: 'completed', title: t('Agent.Execution.Completed'), render: run => date(run.completedAtUtc) },
   ];
-  if (canPage('WebAgentExecutionDetail')) columns.push({
+  if (canPage(agentPages.detail)) columns.push({
     key: 'view', title: t('Agent.Execution.Open'), render: run =>
       <Button onClick={() => navigate(executionPath(run.runId))}>{t('Agent.Execution.Open')}</Button>,
   });
@@ -197,7 +221,7 @@ export function AgentExecutionDetail() {
   const { canAction, canPage } = useWorkspace();
   const { t, date } = useGlobalization();
   const navigate = useNavigate();
-  const allowed = useAgentPageAccess('WebAgentExecutionDetail');
+  const allowed = useAgentPageAccess(agentPages.detail);
   const [query] = useSearchParams();
   const id = query.get('runId') ?? '';
   const validId = /^[1-9][0-9]{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n;
@@ -211,7 +235,7 @@ export function AgentExecutionDetail() {
   const [failure, setFailure] = useState<unknown>();
   const stopInProgress = useRef(false);
   const canStop = run != null && activeAgentStates.has(run.state) &&
-    canAction('WebAgentExecutionDetail', 'WebStopAgentCommand') && !stopping;
+    canAction(agentPages.detail, agentActions.stop) && !stopping;
   const polling = !!run && (activeAgentStates.has(run.state) || run.state === 'CancelPending');
   const refresh = result.refresh;
 
@@ -249,7 +273,7 @@ export function AgentExecutionDetail() {
     {!allowed ? <StatusPanel kind="denied" /> : <>
       <Toolbar operation="AgentExecutionDetail" actions={[
         { key: 'back', label: t('Agent.Execution.Title'), icon: <WorkspaceIcon name="back" />,
-          allowed: canPage('WebAgentExecutionList'), run: () => navigate(executionListPath) },
+          allowed: canPage(agentPages.list), run: () => navigate(executionListPath) },
         { key: 'refresh', label: t('Refresh', undefined, 'Core'), icon: <WorkspaceIcon name="refresh" />, run: refresh },
       ]} />
       {!validId ? <StatusPanel kind="empty" />

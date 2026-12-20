@@ -147,6 +147,65 @@ test('sends a replayable Agent Command and shows the committed answer after Stop
   }
 });
 
+test('Agent Task saves independently and starts Analysis with its exact task ID', async ({ page }) => {
+  await mockApi(page, { customerId: 0, agentCommands: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const draft = { originalRequest: 'Review the search requirements', productKeyName: 'DCPCoreX', productVersion: '1.0' };
+  const agentTaskId = '9007199254740993';
+  const run = { runId: '91', state: 'Accepted', stateRevision: '1', acceptedAtUtc: '2026-12-20T10:00:00Z' };
+  let creates = 0;
+  let reads = 0;
+  let starts = 0;
+  await page.route('**/api/agent/**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/createagenttask')) {
+      expect(request.headers()['x-dcp-csrf']).toBe(signedIn.csrfToken);
+      expect(request.postDataJSON()).toEqual(draft);
+      creates++;
+      return route.fulfill({ status: 201, json: { ...draft, agentTaskId } });
+    }
+    if (url.pathname.endsWith('/getagenttask')) {
+      expect(url.searchParams.get('agentTaskId')).toBe(agentTaskId);
+      reads++;
+      return route.fulfill({ json: { ...draft, agentTaskId } });
+    }
+    if (url.pathname.endsWith('/submitagentcommand')) {
+      expect(request.headers()['x-dcp-csrf']).toBe(signedIn.csrfToken);
+      expect(request.postDataJSON()).toMatchObject({
+        agentDefinitionKey: 'AnalystAgent', instructions: draft.originalRequest,
+        taskContext: { agentTaskId, productKeyName: draft.productKeyName, productVersion: draft.productVersion },
+      });
+      starts++;
+      return route.fulfill({ status: 202, json: run });
+    }
+    if (url.pathname.endsWith('/getagentcommand')) return route.fulfill({ json: { run, history: [] } });
+    return route.fallback();
+  });
+
+  await page.goto('/agentcommand');
+  await page.getByRole('button', { name: 'New Agent Task' }).click();
+  await page.getByRole('textbox', { name: 'Original request' }).fill(draft.originalRequest);
+  await page.getByRole('button', { name: 'Create Task' }).click();
+  await expect(page).toHaveURL(/agentcommand\?agentTaskId=9007199254740993/);
+  await expect(page.getByRole('button', { name: 'Start Analysis' })).toBeEnabled();
+  for (const viewport of [{ width: 667, height: 375 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(viewport);
+    await expect(page.getByRole('button', { name: 'Start Analysis' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(creates).toBe(1);
+  expect(starts).toBe(0);
+  await page.reload();
+  await expect(page.getByText(draft.originalRequest, { exact: true })).toBeVisible();
+  expect(reads).toBeGreaterThanOrEqual(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole('button', { name: 'Start Analysis' }).click();
+  await expect(page).toHaveURL(/agentexecutiondetail\?runId=91/);
+  expect(starts).toBe(1);
+});
+
 test('Agent Command switches coding properties and follows a specialist handoff', async ({ page }) => {
   await mockApi(page, { customerId: 0, agentCommands: true });
   const resultId = '7314dde0-92d4-4b06-88ea-328ca6bd0571';
@@ -225,7 +284,8 @@ test('coding review confirms the observed revision and separates merge from push
     assignmentRevision: 'a'.repeat(40), versionRevision: 'b'.repeat(40) };
   const calls: string[] = [];
   await page.route('**/api/agent/**', async route => {
-    const op = new URL(route.request().url()).pathname.split('/').pop()!;
+    const op = new URL(route.request().url()).pathname.split('/').at(-1);
+    if (op === undefined) throw new Error('Missing Agent operation');
     if (op === 'getagentcommand') return route.fulfill({ json: { run, history: [] } });
     if (op === 'getcodingassignmentchanges') return route.fulfill({ json: {
       ...refs, status: ['Ready', 'Merged', 'Pushed'][calls.length], approvalStatus: calls.length ? 'Approved' : 'Pending',

@@ -180,6 +180,8 @@ Command Activity list, detail and the existing exports show stored total server 
 
 ## Agent Command and specialist assignments
 
+Agent Command and Execution Detail use the same feature-level permission mapping pattern as User List and User Edit. The three page keys and five action keys are unchanged. Named handlers manage command and predecessor selection. Each review action pairs its operation with its grant and availability flag. TypeScript, scoped ESLint, the Vite build and all seven Agent browser fixtures passed. The fixtures checked responsive layouts at 390 × 844, 844 × 390, 768 × 1024 and 1440 × 900.
+
 Execution Detail shows a file summary for completed Developer coding runs. Separate grants control Approve and merge, Reject and Push version branch. Seven Agent browser fixtures passed with mocked responses, including confirmation, rejection, conflict, missing grants and responsive layout checks. The page omits source contents. Task System integration is deferred.
 
 The signed-in Development Administrator verified the three routes with existing records. Text and Coding switching, specialist options, execution metadata, completed and failed histories passed. No coding runs were available. Live assignment 1.2 remains skipped.
@@ -189,3 +191,5 @@ The common properties component owns the command type, agent and text controls. 
 ### Standard General Agent Command
 
 The Agent Command, execution list, and execution details pages use the AgentService browser session route. The command form preserves its request ID for a retry of an unchanged draft. Execution details poll the persisted run, show history and the committed answer, and send Stop with the observed run revision. Configuration and Security migrations seed the pages and grant submit and stop to the common-customer Administrator.
+
+AgentTask SDLC increment (2026-12-20). Agent Command has New Agent Task, Create Task, creator-scoped reopen by exact ID and a separate Start Analysis action. Start Analysis uses the existing signed Submit operation and preserves the task ID as a string. Shared documents, stage review and guided Architecture and Development are pending.
