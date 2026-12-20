@@ -178,6 +178,14 @@ The React route and AIFramework browser operations implement the Administrator-o
 
 Command Activity list, detail and the existing exports show stored total server time separately from model execution time. Dashboard averages continue to use model execution time. Execute Prompt uses a 60-second browser timeout through the shared HTTP client. Other operations retain the 20-second default.
 
-## Standard General Agent Command
+## Agent Command and specialist assignments
 
-The Agent Command, execution list, and execution details pages use the AgentService browser session route. The command form preserves its request ID for a retry of unchanged instructions. Execution details poll the persisted run, show history and the committed answer, and send Stop with the observed run revision. Configuration and Security migrations seed the pages and grant submit and stop to the common-customer Administrator.
+Execution Detail shows a file summary for completed Developer coding runs. Separate grants control Approve and merge, Reject and Push version branch. Seven Agent browser fixtures passed with mocked responses, including confirmation, rejection, conflict, missing grants and responsive layout checks. The page omits source contents. Task System integration is deferred.
+
+The signed-in Development Administrator verified the three routes with existing records. Text and Coding switching, specialist options, execution metadata, completed and failed histories passed. No coding runs were available. Live assignment 1.2 remains skipped.
+
+The common properties component owns the command type, agent and text controls. Coding mounts its own properties component for product, version, task and predecessor. The execution list and detail pages show assignment context and duration. Detail includes the submitted instructions, predecessor references, progress history and committed answer. Existing page and action grants apply. Task System integration remains deferred.
+
+### Standard General Agent Command
+
+The Agent Command, execution list, and execution details pages use the AgentService browser session route. The command form preserves its request ID for a retry of an unchanged draft. Execution details poll the persisted run, show history and the committed answer, and send Stop with the observed run revision. Configuration and Security migrations seed the pages and grant submit and stop to the common-customer Administrator.

@@ -17,6 +17,8 @@ http {
         ~^/api/aiframework/ http://127.0.0.1:9170;
     }
 
+@WEB_HOST_MAP@
+@VITE_UPGRADE_MAP@
     server {
         listen @BIND@@HTTP_PORT@;
         server_name @HOST@;
@@ -38,10 +40,11 @@ http {
         add_header X-Frame-Options "DENY" always;
         add_header Referrer-Policy "same-origin" always;
         add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'@VITE_SCRIPT_HASHES@; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'@VITE_CONNECT_SOURCE@; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" always;
 
         location ^~ /api/ {
-            proxy_pass $api_upstream;
+            proxy_pass @API_DESTINATION@;
+@WEB_HOST_TLS@
             proxy_http_version 1.1;
             proxy_set_header Host @HOST@@HTTPS_SUFFIX@;
             proxy_set_header X-Forwarded-Host @HOST@@HTTPS_SUFFIX@;
@@ -54,8 +57,6 @@ http {
         }
         location = /api { return 404; }
 
-        location /assets/ { try_files $uri =404; }
-        location /images/ { try_files $uri =404; }
-        location / { try_files $uri $uri/ /index.html; }
+@UI_LOCATIONS@
     }
 }

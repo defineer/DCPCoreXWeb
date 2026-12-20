@@ -9,7 +9,7 @@
             "request": "launch",
             "name": "DCPCoreXWeb (Integrated Browser)",
             "preLaunchTask": "Start DCPCoreXWeb Vite",
-            "url": "http://127.0.0.1:5174/login",
+            "url": "https://dcpcore.com:18443/login",
             "webRoot": "${workspaceFolder}"
         }
     ]

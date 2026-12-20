@@ -293,7 +293,15 @@ Local PostgreSQL contains the four nullable activity metadata columns and the pa
 
 The focused HTTP suite reproduced the timeout for a simulated 25-second Execute Prompt before the timeout change. Afterward the same fixture passed, and the standard AIFramework request still timed out at 20 seconds. This used simulated time and a fixture response. Live provider timing and the activity report readback remain unverified.
 
-## Standard General Agent Command
+## Agent Command and specialist assignments
+
+Run 21 completed with result acknowledgement before the manual review extension. The new compiled Git reader returned one added file for the stored commits. Development has three Administrator page actions. Signed-in verification of the new page controls awaits deployment of AgentService, WebApplication and the web client. No live review, merge or push was performed.
+
+Live Development read-only check with the signed-in Administrator passed. Agent Command opened in Text mode. Coding showed all four specialists, DCPCoreX and version 1.0. Architect, Developer and Tester showed the expected predecessor roles. Switching back to Text removed coding fields. Execution List returned 18 runs. Details for run 18 showed the instructions, answer and eight history entries including result acknowledgement. Run 3 showed UnsupportedQuery and the failed event. Refresh and return navigation worked. No coding runs were available for populated handoff or Git evidence checks. No command was submitted or stopped. Live Codex assignment 1.2 remains skipped.
+
+18 December 2026. The production web build, TypeScript check, scoped lint and four Chrome Playwright fixtures passed. Mocked AgentService responses exercised all four specialist requests, mode switching, task validation, Developer to Tester selection, exact identifiers, failed-response retry, history, duration, Stop and denied access. The command form and the three existing routes were checked for viewport overflow at 390×844, 844×390, 768×1024 and 1440×900. The AgentService build passed. These fixtures did not exercise the live services. No live command was submitted.
+
+### Standard General Agent Command
 
 The web production build, TypeScript check, and three focused Edge fixtures passed. The fixtures cover reuse of a request key after a failed submission, exact run IDs and revisions, Stop racing with a committed answer, denial without Administrator grants, and display of the stored reason when an outcome remains unconfirmed. The three routes stayed within the viewport at mobile portrait, short landscape, tablet, and desktop sizes. The fixtures simulate AgentService responses.
 

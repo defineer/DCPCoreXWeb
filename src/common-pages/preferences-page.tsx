@@ -83,11 +83,14 @@ function PreferencesForm({ preferences }: { preferences: WebUserPreferenceView }
         return errors;
       }, async ({ photoSelection, ...values }) => {
         const upload = photoSelection ? selected : undefined;
-        const photo = upload && !values.photo ? values.userId + '_photo.' + upload.name.split('.').at(-1) : values.photo;
-        const saved = { ...values, photo };
-        const timeZone = await savePreferences(http, saved, upload);
+        const photoExtensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif' };
+        const extension = upload && photoExtensions[upload.type as keyof typeof photoExtensions];
+        const photo = extension ? `${values.userId}_photo.${extension}` : values.photo;
+        const draft = { ...values, photo };
+        const timeZone = await savePreferences(http, draft, upload);
+        const saved = { ...draft, timeZone };
         workspace.setPreferences(saved, themeChanged);
-        applyPresentation({ ...saved, timeZone });
+        applyPresentation(saved);
         toast.success(t('Common.Saved'));
         return { ...saved, photoSelection: '' };
       }, failure => toast.error(error(failure, true)));

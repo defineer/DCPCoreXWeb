@@ -1,23 +1,18 @@
 import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig(({ mode }) => {
-  const apiUpstream = process.env.DCP_API_UPSTREAM
-    ?? loadEnv(mode, process.cwd(), 'DCP_API_UPSTREAM').DCP_API_UPSTREAM;
-  const ownerUpstreams = {
-    '^/api/(servicemanagement|cacheservice|queueservice|memorytableservice)/': 9150,
-    '^/api/workflow/': 9120,
-    '^/api/jsonobject/': 9130,
-    '^/api/report/': 9140,
-    '^/api/agent/': 9180,
-    '^/api/aiframework/': 9170,
-  };
-
-  return {
-    plugins: [react(), tailwindcss()],
+export default defineConfig({
+    plugins: [react(), tailwindcss(), {
+      name: 'api-served-by-web-application',
+      configureServer(server) {
+        server.middlewares.use('/api', (_request, response) => {
+          response.statusCode = 404;
+          response.end();
+        });
+      },
+    }],
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
     build: {
       rollupOptions: { output: { manualChunks(id) {
@@ -27,16 +22,11 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       watch: { ignored: /(^|[\\/])\.local(?:[\\/]|$)/ },
-      proxy: apiUpstream ? {
-        ...Object.fromEntries(Object.entries(ownerUpstreams).map(([path, port]) =>
-          [path, { target: 'http://127.0.0.1:' + port, changeOrigin: false }])),
-        '/api': { target: apiUpstream, changeOrigin: false },
-      } : undefined,
+
     },
     test: {
       environment: 'jsdom',
       setupFiles: ['./tests/setup.ts'],
       include: ['tests/**/*.test.{ts,tsx}'],
     },
-  };
 });

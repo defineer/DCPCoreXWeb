@@ -7,11 +7,13 @@ import { withQuery } from '@/shared/http';
 import { useResource } from '@/shared/resource';
 import { DataTable, type Column } from '@/shared/ui/data-table';
 import { DefinitionList, Page, PageGroup, StatusPanel } from '@/shared/ui/page';
-import { Button, TextAreaField, WorkspaceIcon } from '@/shared/ui/primitives';
+import { Button, SelectField, TextAreaField, WorkspaceIcon } from '@/shared/ui/primitives';
 import { Toolbar } from '@/shared/ui/toolbar';
 import { toast } from '@/shared/ui/toasts';
 import { activeAgentStates, agentRunPageSize, getAgentCommand, listAgentCommands, maxAgentCommandLength,
-  stopAgentCommand, submitAgentCommand, type AgentRun, type AgentRunHistory } from './agent-command-api';
+  stopAgentCommand, submitAgentCommand, type AgentRun, type AgentRunHistory, type CommandDraft } from './agent-command-api';
+import { CodingChanges } from './coding-changes';
+import { CodingCommandProperties, validCodingContext } from './coding-command-properties';
 
 const executionListPath = '/agentexecutionlist';
 const executionPath = (runId: string) => withQuery('/agentexecutiondetail', { runId });
@@ -22,19 +24,59 @@ function useAgentPageAccess(page: string) {
   return state.stage === 'authenticated' && state.session.customerId === 0 && canPage(page);
 }
 
+const emptyCommand: CommandDraft = { type: 'TextCommand', instructions: '' };
+const specialists = ['AnalystAgent', 'ArchitectAgent', 'DeveloperAgent', 'TesterAgent'];
+
+function AgentCommandCommonProperties({ draft, disabled, onChange }: {
+  draft: CommandDraft; disabled: boolean; onChange: (value: CommandDraft) => void;
+}) {
+  const { t, number } = useGlobalization();
+  const coding = draft.type === 'CodingCommand';
+  const agents = coding ? specialists : ['StandardGeneralAgent'];
+  return <PageGroup title={t('Agent.Command.Common')}>
+    <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <SelectField label={t('Agent.Command.Type')} value={draft.type} disabled={disabled}
+        options={['TextCommand', 'CodingCommand'].map(value => ({ value, label: t('Agent.Command.' + value) }))}
+        onChange={type => onChange(type === 'CodingCommand'
+          ? { type, instructions: draft.instructions, agent: 'AnalystAgent',
+            context: { productKeyName: 'DCPCoreX', productVersion: '1.0', taskId: '' } }
+          : { type: 'TextCommand', instructions: draft.instructions })} />
+      <SelectField label={t('Agent.Command.Agent')} value={coding ? draft.agent : 'StandardGeneralAgent'}
+        disabled={disabled || !coding} options={agents.map(value => ({ value, label: t('Agent.Command.' + value) }))}
+        onChange={agent => {
+          if (coding) onChange({ ...draft, agent, context: { ...draft.context,
+            predecessorRunId: undefined, predecessorResultId: undefined } });
+        }} />
+    </div>
+    <TextAreaField label={t('Agent.Command.Instructions')} value={draft.instructions} rows={6} readOnly={disabled}
+      maxLength={maxAgentCommandLength} onChange={instructions => onChange({ ...draft, instructions })} />
+    <p className="text-right text-sm tabular-nums text-muted-foreground">
+      {number.format(draft.instructions.length)} / {number.format(maxAgentCommandLength)}
+    </p>
+  </PageGroup>;
+}
+
 export function AgentCommand() {
   const { http } = useSession();
   const { canAction, canPage } = useWorkspace();
-  const { t, number } = useGlobalization();
+  const { t } = useGlobalization();
   const navigate = useNavigate();
   const allowed = useAgentPageAccess('WebAgentCommand');
-  const [instructions, setInstructions] = useState('');
+  const [draft, setDraft] = useState<CommandDraft>(emptyCommand);
+  const { instructions } = draft;
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   const requestKey = useRef<string | undefined>(undefined);
   const sending = useRef(false);
   const canSubmit = allowed && canAction('WebAgentCommand', 'WebSubmitAgentCommand') && !pending &&
-    instructions.trim().length > 0 && instructions.length <= maxAgentCommandLength;
+    instructions.trim().length > 0 && instructions.length <= maxAgentCommandLength &&
+    (draft.type !== 'CodingCommand' || validCodingContext(draft.context));
+
+  function edit(value: CommandDraft) {
+    setDraft(value);
+    setFailure(undefined);
+    requestKey.current = undefined;
+  }
 
   async function submit() {
     if (!canSubmit || sending.current) return;
@@ -44,9 +86,9 @@ export function AgentCommand() {
     const key = requestKey.current ?? crypto.randomUUID();
     requestKey.current = key;
     try {
-      const run = await submitAgentCommand(http, key, instructions);
+      const run = await submitAgentCommand(http, key, draft);
       requestKey.current = undefined;
-      setInstructions('');
+      setDraft(emptyCommand);
       toast.success(t('Agent.Command.Submitted'));
       if (canPage('WebAgentExecutionDetail')) navigate(executionPath(run.runId));
     } catch (error) {
@@ -63,28 +105,37 @@ export function AgentCommand() {
         { key: 'executions', label: t('Agent.Execution.Title'), icon: <WorkspaceIcon name="search" />,
           allowed: canPage('WebAgentExecutionList'), run: () => navigate(executionListPath) },
       ]} />
-      <PageGroup title={t('Agent.Command.Instructions')}>
-        <form className="grid min-w-0 max-w-3xl gap-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
-          <TextAreaField label={t('Agent.Command.Instructions')} value={instructions} rows={8} readOnly={pending}
-            maxLength={maxAgentCommandLength} onChange={value => {
-              setInstructions(value);
-              setFailure(undefined);
-              requestKey.current = undefined;
-            }} />
-          <p className="text-right text-sm tabular-nums text-muted-foreground">
-            {number.format(instructions.length)} / {number.format(maxAgentCommandLength)}
-          </p>
+      <form className="grid min-w-0 gap-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
+        <AgentCommandCommonProperties draft={draft} disabled={pending} onChange={edit} />
+        {draft.type === 'CodingCommand' && <CodingCommandProperties agent={draft.agent} context={draft.context}
+          disabled={pending} onChange={context => edit({ ...draft, context })} />}
+        <div className="grid min-w-0 gap-3">
           {failure != null && <div className="grid gap-2">
             <StatusPanel kind="error" error={failure} />
-            <p className="text-sm">{t('Agent.Command.Retry')}</p>
+            <p className="text-sm">{t(draft.type === 'CodingCommand' ? 'Agent.Command.RetryCoding' : 'Agent.Command.Retry')}</p>
           </div>}
           <Button className="justify-self-start" type="submit" variant="primary" disabled={!canSubmit}>
             {t('Agent.Command.Submit')}
           </Button>
-        </form>
-      </PageGroup>
+        </div>
+      </form>
     </>}
   </Page>;
+}
+
+function duration(run: AgentRun) {
+  if (!run.startedAtUtc || (!run.completedAtUtc && !activeAgentStates.has(run.state) && run.state !== 'CancelPending')) return '—';
+  const elapsed = (run.completedAtUtc ? Date.parse(run.completedAtUtc) : Date.now()) - Date.parse(run.startedAtUtc);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return '—';
+  const seconds = Math.floor(elapsed / 1000);
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(value => String(value).padStart(2, '0')).join(':');
+}
+
+function useCommandLabels() {
+  const { t } = useGlobalization();
+  return (key?: string | null) => key && [...specialists, 'StandardGeneralAgent', 'ConfiguredAICommand',
+    'CodingCommand', 'TextCommand'].includes(key) ? t('Agent.Command.' + key) : key ?? '—';
 }
 
 export function AgentExecutionList() {
@@ -99,9 +150,16 @@ export function AgentExecutionList() {
     [allowed, http, cursor]);
   const result = useResource(load);
   const rows = result.state === 'ready' ? result.data : [];
+  const label = useCommandLabels();
   const columns: Column<AgentRun>[] = [
     { key: 'id', title: t('Agent.Execution.Run'), render: run => run.runId },
     { key: 'state', title: t('Status', undefined, 'Core'), render: run => t('Agent.Execution.State.' + run.state) },
+    { key: 'type', title: t('Agent.Command.Type'), render: run => label(run.commandType) },
+    { key: 'agent', title: t('Agent.Command.Agent'), render: run => label(run.agentDefinitionKey) },
+    { key: 'product', title: t('Agent.Command.Product'), render: run => run.productKeyName ?? '—' },
+    { key: 'version', title: t('Agent.Command.Version'), render: run => run.productVersion ?? '—' },
+    { key: 'task', title: t('Agent.Command.Task'), render: run => run.taskId ?? '—' },
+    { key: 'duration', title: t('Agent.Command.Duration'), render: duration },
     { key: 'accepted', title: t('Agent.Execution.Accepted'), render: run => date(run.acceptedAtUtc) },
     { key: 'started', title: t('Agent.Execution.Started'), render: run => date(run.startedAtUtc) },
     { key: 'completed', title: t('Agent.Execution.Completed'), render: run => date(run.completedAtUtc) },
@@ -180,6 +238,7 @@ export function AgentExecutionDetail() {
     }
   }
 
+  const label = useCommandLabels();
   const columns: Column<AgentRunHistory>[] = [
     { key: 'event', title: t('Agent.Execution.Event'), render: item => item.eventType },
     { key: 'time', title: t('Agent.Execution.Time'), render: item => date(item.occurredAtUtc) },
@@ -200,14 +259,31 @@ export function AgentExecutionDetail() {
             <DefinitionList items={[
               [t('Agent.Execution.Run'), run.runId],
               [t('Status', undefined, 'Core'), t('Agent.Execution.State.' + run.state)],
+              [t('Agent.Command.Type'), label(run.commandType)],
+              [t('Agent.Command.Agent'), label(run.agentDefinitionKey)],
+              [t('Agent.Command.Duration'), duration(run)],
               [t('Agent.Execution.Reason'), run.outcomeCode ?? '—'],
               [t('Agent.Execution.Accepted'), date(run.acceptedAtUtc)],
               [t('Agent.Execution.Started'), date(run.startedAtUtc)],
               [t('Agent.Execution.Completed'), date(run.completedAtUtc)],
             ]} />
+            {run.commandType === 'CodingCommand' && <DefinitionList items={[
+              [t('Agent.Command.Product'), run.productKeyName],
+              [t('Agent.Command.Version'), run.productVersion],
+              [t('Agent.Command.Task'), run.taskId],
+              [t('Agent.Command.Commit'), data.revision],
+              [t('Agent.Command.Predecessor'), data.predecessorRunId],
+              [t('Agent.Command.SourceResult'), data.predecessorResultId],
+              [t('Agent.Command.Result'), data.resultId],
+            ]} />}
             {canStop && <Button onClick={() => void stop()}>{t('Agent.Execution.Stop')}</Button>}
             {failure != null && <StatusPanel kind="error" error={failure} />}
           </PageGroup>
+          {run.state === 'Completed' && run.commandType === 'CodingCommand' && run.agentDefinitionKey === 'DeveloperAgent' &&
+            <CodingChanges key={run.runId} run={run} refresh={refresh} />}
+          {data.instructions && <PageGroup title={t('Agent.Command.Instructions')}>
+            <div className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm">{data.instructions}</div>
+          </PageGroup>}
           <PageGroup title={t('Agent.Execution.Answer')}>
             {data.answer ? <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-3 text-sm">
               {data.answer}
