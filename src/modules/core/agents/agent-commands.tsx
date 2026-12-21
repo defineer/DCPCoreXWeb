@@ -129,7 +129,7 @@ export function AgentCommand() {
       ]} />
       {taskId !== null ? <AgentTaskEntry key={taskParams.toString()} taskId={taskId} canSubmit={canCreateTask}
         analysisRunId={analysisRunId} analysisResultId={analysisResultId} updatePlan={taskParams.get('planUpdate') === '1'}
-        updateAnalysis={taskParams.get('analysisUpdate') === '1'}
+        updateAnalysis={taskParams.get('analysisUpdate') === '1'} previousAnalysisRunId={taskParams.get('previousAnalysisRunId')}
         onSaved={agentTaskId => setTaskParams({ agentTaskId }, { replace: true })}
         onClose={() => setTaskParams({})}
         onStarted={runId => {

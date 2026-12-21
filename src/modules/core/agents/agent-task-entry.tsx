@@ -1,6 +1,9 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useSession } from '@/app/session';
 import { useGlobalization } from '@/shared/globalization';
+import { objectDocumentOperations, type DocumentVersionPin } from '@/shared/document-operations';
+import { ApiFailure } from '@/shared/http';
+import { DocumentsToolbarButton, ObjectDocuments } from '@/shared/ui/documents';
 import { useResource } from '@/shared/resource';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, Field, TextAreaField } from '@/shared/ui/primitives';
@@ -12,12 +15,14 @@ function validId(id: string) {
   return /^[1-9][0-9]{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n;
 }
 
-export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, updatePlan, updateAnalysis, canSubmit, onSaved, onStarted, onClose }: {
+export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, updatePlan, updateAnalysis, previousAnalysisRunId,
+  canSubmit, onSaved, onStarted, onClose }: {
   taskId: string;
   analysisRunId: string | null;
   analysisResultId: string | null;
   updatePlan: boolean;
   updateAnalysis: boolean;
+  previousAnalysisRunId?: string | null;
   canSubmit: boolean;
   onSaved: (taskId: string) => void;
   onStarted: (runId: string) => void;
@@ -30,11 +35,26 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
   const [planChanges, setPlanChanges] = useState('');
   const [pending, setPending] = useState(false);
   const [started, setStarted] = useState(false);
+  const [documentsOpen, setDocumentsOpen] = useState(false);
+  const [selectedVersions, setSelectedVersions] = useState<DocumentVersionPin[]>();
+  const operations = useMemo(() => objectDocumentOperations(http, 'AgentTask', taskId), [http, taskId]);
   const saving = useRef(false);
   const requestKey = useRef<string | undefined>(undefined);
   const validTaskId = validId(taskId);
   const planning = analysisRunId !== null || analysisResultId !== null;
   const actionLabel = t(planning ? 'Agent.Task.DesignSolution' : 'Agent.Task.StartAnalysis');
+  const loadPrevious = useCallback((signal: AbortSignal) => previousAnalysisRunId && validId(previousAnalysisRunId)
+    ? getAgentCommand(http, previousAnalysisRunId, signal)
+    : Promise.resolve(undefined), [http, previousAnalysisRunId]);
+  const previousResult = useResource(loadPrevious);
+  const previous = previousResult.state === 'ready' && previousResult.data?.agentTaskId === taskId &&
+    previousResult.data?.run.agentDefinitionKey === 'AnalystAgent' ? previousResult.data : undefined;
+  const previousPins = previous?.documentVersions ?? [];
+  const pins = selectedVersions ?? previousPins;
+  const inputsChanged = !!previous && (pins.length !== previousPins.length || pins.some((pin, index) => {
+    const reviewed = previousPins[index];
+    return !reviewed || pin.documentObjectId !== reviewed.documentObjectId || pin.versionId !== reviewed.versionId;
+  }));
   const updating = planning ? updatePlan : updateAnalysis;
   const planInstructions = t('Agent.Task.PlanInstructions');
   const changeHeading = '\n\n' + t('Agent.Task.PlanChanges') + '\n';
@@ -69,6 +89,39 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
     }
   }
 
+  async function toggleVersion(documentObjectId: string, versionId: string, signal: AbortSignal) {
+    const selected = pins.find(pin => pin.documentObjectId === documentObjectId);
+    if (selected?.versionId === versionId) {
+      setSelectedVersions(pins.filter(pin => pin.documentObjectId !== documentObjectId));
+    } else {
+      if (!selected && pins.length >= 8)
+        throw new ApiFailure('command', 0, { message: t('Agent.Task.InputLimit') });
+
+      const { blob } = await operations.download(documentObjectId, signal, versionId);
+      if (blob.size === 0 || blob.size > 32 * 1024)
+        throw new ApiFailure('command', 0, { message: t('Agent.Task.InputLimit') });
+
+      const bytes = await blob.arrayBuffer();
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        if (Array.from(text).some(character => {
+          const code = character.charCodeAt(0);
+          return (code < 32 && !['\t', '\n', '\r'].includes(character)) || (code >= 127 && code <= 159);
+        })) throw new TypeError();
+      } catch {
+        throw new ApiFailure('command', 0, { message: t('Agent.Task.InputTextOnly') });
+      }
+
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      if (signal.aborted) return;
+      const pin = { documentObjectId, versionId,
+        contentDigest: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('') };
+      setSelectedVersions(selected ? pins.map(item => item.documentObjectId === documentObjectId ? pin : item) : [...pins, pin]);
+    }
+
+    requestKey.current = undefined;
+  }
+
   async function startStage() {
     if (!task || !canSubmit || started || saving.current || (planning && !validAnalysis)) return;
     saving.current = true;
@@ -85,6 +138,7 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
           taskId: planning ? analysis?.run.taskId ?? '' : '',
           predecessorRunId: planning ? analysisRunId ?? undefined : undefined,
           predecessorResultId: planning ? analysisResultId ?? undefined : undefined,
+          documentVersions: !planning && pins.length ? pins : undefined,
         },
       });
       setStarted(true);
@@ -110,6 +164,28 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
           [t('Agent.Command.Version'), task.productVersion],
           [t('Agent.Task.OriginalRequest'), <span className="whitespace-pre-wrap break-words">{task.originalRequest}</span>],
         ]} />
+        <DocumentsToolbarButton allow={{ view: true, upload: canSubmit, delete: false }}
+          disabled={pending || started || (!!previousAnalysisRunId && previousResult.state === 'loading')}
+          onOpen={() => setDocumentsOpen(true)} />
+        {previousResult.state === 'error' && <StatusPanel kind="error" error={previousResult.error} />}
+        {previousAnalysisRunId && previousResult.state === 'ready' && !previous && <StatusPanel kind="missing" />}
+        {inputsChanged && <p role="status">{t('Agent.Task.Outdated')} · {t('Agent.Task.InputsChanged')}</p>}
+        {!planning && !!pins.length && <section aria-label={t('Agent.Task.SelectedInputs')}>
+          <h3 className="text-sm font-semibold">{t('Agent.Task.SelectedInputs')}</h3>
+          <ul className="grid gap-1 text-sm">
+            {pins.map(pin => <li key={pin.documentObjectId} className="flex items-center gap-2">
+              <span>{t('Agent.Task.DocumentVersion', { documentId: pin.documentObjectId, versionId: pin.versionId })}</span>
+              <Button disabled={pending || started} onClick={() => {
+                setSelectedVersions(pins.filter(item => item.documentObjectId !== pin.documentObjectId));
+                requestKey.current = undefined;
+              }}>{t('Common.RemoveInput')}</Button>
+            </li>)}
+          </ul>
+        </section>}
+        {documentsOpen && <ObjectDocuments operations={operations} allow={{ view: true, upload: canSubmit, delete: false }}
+          versioned selection={!planning && canSubmit && !started ? {
+            selectedVersion: id => pins.find(pin => pin.documentObjectId === id)?.versionId, toggle: toggleVersion,
+          } : undefined} onClose={() => setDocumentsOpen(false)} />}
         {planning && analysisResult.state === 'loading' && <StatusPanel kind="loading" />}
         {planning && analysisResult.state === 'error' && <StatusPanel kind="error" error={analysisResult.error} />}
         {planning && analysisResult.state === 'ready' && !validAnalysis && <StatusPanel kind="missing" />}
@@ -124,7 +200,8 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
           <div className="max-h-80 overflow-auto whitespace-pre-wrap break-words">{analysis?.answer}</div>
         </PageGroup>}
         {failure != null && <StatusPanel kind="error" error={failure} />}
-        <Button type="button" variant="primary" disabled={!canSubmit || pending || started || (planning && !validAnalysis)}
+        <Button type="button" variant="primary" disabled={!canSubmit || pending || started || documentsOpen ||
+          (planning && !validAnalysis) || (!!previousAnalysisRunId && !previous)}
           onClick={() => void startStage()}>
           {updating ? t('Agent.Task.UpdateAction', { action: actionLabel }) : actionLabel}
         </Button>

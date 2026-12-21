@@ -103,7 +103,7 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
 
   function openAnalysis() {
     navigate(withQuery('/agentcommand', {
-      agentTaskId: taskId, ...(planSource ? { analysisUpdate: '1' } : {}),
+      agentTaskId: taskId, ...(planSource ? { analysisUpdate: '1', previousAnalysisRunId: planSource.runId } : {}),
     }));
   }
 
@@ -200,6 +200,18 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
           <strong>{t('Agent.Task.Outdated')}</strong>{' '}
           {t(selected === 1 ? 'Agent.Task.OutdatedArchitecture' : 'Agent.Task.OutdatedDevelopment')}
         </p>}
+        {!!detail?.documentVersions?.length && <section aria-label={t('Agent.Task.PinnedInputs')}>
+          <h3 className="text-sm font-semibold">{t('Agent.Task.PinnedInputs')}</h3>
+          <ul className="text-sm">
+            {detail.documentVersions.map(pin => <li key={pin.documentObjectId}>
+              <a className="underline" href={withQuery('/api/document/downloadobjectdocument', {
+                objectType: 'AgentTask', objectId: taskId, documentObjectId: pin.documentObjectId, versionId: pin.versionId,
+              })}>
+                {t('Agent.Task.DocumentVersion', { documentId: pin.documentObjectId, versionId: pin.versionId })}
+              </a>
+            </li>)}
+          </ul>
+        </section>}
         {detail ? detail.answer
           ? <div className="whitespace-pre-wrap break-words text-sm">{detail.answer}</div>
           : <p className="text-sm text-muted-foreground">{t(activeAgentStates.has(detail.run.state)

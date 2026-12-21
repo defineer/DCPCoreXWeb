@@ -192,7 +192,7 @@ The common properties component owns the command type, agent and text controls. 
 
 The Agent Command, execution list, and execution details pages use the AgentService browser session route. The command form preserves its request ID for a retry of an unchanged draft. Execution details poll the persisted run, show history and the committed answer, and send Stop with the observed run revision. Configuration and Security migrations seed the pages and grant submit and stop to the common-customer Administrator.
 
-AgentTask SDLC increment (2026-12-20). Agent Command has New Agent Task, Create Task, creator-scoped reopen by exact ID and a separate Start Analysis action. Start Analysis uses the existing signed Submit operation and preserves the task ID as a string. Shared documents, stage review and guided Architecture and Development are pending.
+AgentTask SDLC increment (2026-12-20). Agent Command has New Agent Task, Create Task, creator-scoped reopen by exact ID and a separate Start Analysis action. Start Analysis uses the existing signed Submit operation and preserves the task ID as a string. Stage review and guided Architecture and Development follow the existing task-linked run flow. The saved task now opens the shared Documents dialog with objectType and objectId, permits exact version selection, and submits the pinned inputs only when the operator starts Analysis. Run detail shows the committed pins and links to exact version downloads.
 
 AgentTask Architecture (2026-12-20). Plan from this result opens a draft on Agent Command using the exact eligible Analysis run and result. The creator explicitly submits the Architect run under the same task. The Development stage and document attachments remain separate increments.
 

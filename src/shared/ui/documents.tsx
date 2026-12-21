@@ -33,13 +33,19 @@ export function DocumentsToolbarButton({ allow, disabled, onOpen }: {
   </Button>;
 }
 
-export function ObjectDocuments({ operations, allow, onClose, onChanged }: {
+export function ObjectDocuments({ operations, allow, onClose, onChanged, selection, versioned }: {
   operations: DocumentOperations; allow: DocumentPermissions; onClose: () => void; onChanged?: () => void;
+  selection?: {
+    selectedVersion: (documentId: string) => string | undefined;
+    toggle: (documentId: string, versionId: string, signal: AbortSignal) => Promise<void>;
+  };
+  versioned?: boolean;
 }) {
   const { t, error } = useGlobalization();
   const dialog = useDialogManager();
   const [pending, setPending] = useState(false);
   const [preview, setPreview] = useState<PreviewFile>();
+  const [chosenVersions, setChosenVersions] = useState<Record<string, string>>({});
   const [uploadResults, setUploadResults] = useState<{ name: string; message: string }[]>([]);
   const commandInFlight = useRef<AbortController | null>(null);
   useEffect(() => () => commandInFlight.current?.abort(), []);
@@ -66,10 +72,13 @@ export function ObjectDocuments({ operations, allow, onClose, onChanged }: {
       if (!controller.signal.aborted) setPending(false);
     }
   }
+  function currentVersion(row: ObjectDocument) {
+    return chosenVersions[row.documentId] ?? selection?.selectedVersion(row.documentId) ?? row.latestVersionId ?? undefined;
+  }
   function download(row: ObjectDocument, previewOnly: boolean) {
     if (!allow.view || result.state !== 'ready') return;
     void command(async signal => {
-      const file = await operations.download(row.documentId, signal);
+      const file = await operations.download(row.documentId, signal, currentVersion(row));
       if (signal.aborted) return;
       const name = file.name ?? row.documentName;
       if (!previewOnly) {
@@ -82,17 +91,18 @@ export function ObjectDocuments({ operations, allow, onClose, onChanged }: {
     });
   }
   function remove(row: ObjectDocument) {
-    if (!allow.delete) return;
+    const removeDocument = operations.remove;
+    if (!allow.delete || !removeDocument) return;
     void command(async signal => {
       if (!await dialog({ message: t('Common.DeleteConfirm', { name: row.documentName }),
         accept: t('Delete', undefined, 'Core'), reject: t('Cancel', undefined, 'Core') }) || signal.aborted) return;
-      await operations.remove(row.documentId, signal);
+      await removeDocument(row.documentId, signal);
       if (signal.aborted) return;
       toast.success(t('Common.Deleted'));
       changed();
     }, true);
   }
-  function upload(files: File[]) {
+  function upload(files: File[], documentObjectId?: string) {
     if (!allow.upload || files.length === 0) return;
     void command(async signal => {
       setUploadResults([]);
@@ -103,7 +113,7 @@ export function ObjectDocuments({ operations, allow, onClose, onChanged }: {
         let message = t('Common.FileInvalid');
         if (allowedExtension && file.size > 0 && file.size <= operations.maxUploadBytes) {
           try {
-            await operations.upload(file, signal);
+            await operations.upload(file, signal, documentObjectId);
             uploaded = true;
             message = t('Common.Saved');
           } catch (failure) { message = error(failure, true); }
@@ -142,7 +152,35 @@ export function ObjectDocuments({ operations, allow, onClose, onChanged }: {
     {canList && result.state === 'ready' &&
       <PagedDataTable label={t('Common.Documents')} rows={rows} rowId={row => row.documentId} columns={[
         ...metadataColumns,
-        { key: 'actions', title: t('Common.Actions'), render: row => <div className="flex flex-wrap gap-1">
+        { key: 'actions', title: t('Common.Actions'), render: row => <div className="flex flex-wrap items-center gap-1">
+          {versioned && !!row.versions?.length && <select aria-label={core('Version') + ' ' + row.documentName}
+            className="max-w-full rounded border bg-background text-sm" disabled={pending}
+            value={currentVersion(row) ?? ''} onChange={event => {
+              const version = event.target.value;
+              setChosenVersions(current => ({ ...current, [row.documentId]: version }));
+            }}>
+            {row.versions.map(version => <option key={version.versionId} value={version.versionId}>
+              {version.versionName ? version.versionName + ' · ' : ''}{version.versionId}
+            </option>)}
+          </select>}
+          {selection && currentVersion(row) && <Button disabled={pending}
+            aria-pressed={selection.selectedVersion(row.documentId) === currentVersion(row)}
+            onClick={() => {
+              const version = currentVersion(row);
+              if (version) void command(signal => selection.toggle(row.documentId, version, signal));
+            }}>
+            {selection.selectedVersion(row.documentId) === currentVersion(row) ? t('Common.RemoveInput') : t('Common.SelectInput')}
+          </Button>}
+          {versioned && allow.upload && <label className="text-sm">
+            {t('Common.UploadVersion')}
+            <input type="file" aria-label={t('Common.UploadVersion') + ' ' + row.documentName}
+              className="max-w-full" accept={operations.extensions.join(',')} disabled={pending}
+              onChange={event => {
+                const replacement = event.target.files?.[0];
+                event.target.value = '';
+                if (replacement) upload([replacement], row.documentId);
+              }} />
+          </label>}
           {allow.view && <>
             <Button disabled={pending} onClick={() => download(row, true)} aria-label={t('Common.Preview')}><WorkspaceIcon name="view" /></Button>
             <Button disabled={pending} onClick={() => download(row, false)} aria-label={t('Common.Download')}><Download /></Button>

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { withQuery, type HttpClientManager } from '@/shared/http';
+import { documentVersionPin, type DocumentVersionPin } from '@/shared/document-operations';
 
 const unsignedId = z.string().regex(/^(0|[1-9][0-9]{0,18})$/);
 const runSchema = z.object({
@@ -38,6 +39,7 @@ const detailSchema = z.object({
   revision: z.string().nullish(),
   answer: z.string().nullish(),
   history: z.array(historySchema),
+  documentVersions: z.array(documentVersionPin).nullish(),
 });
 
 const changeSchema = z.object({
@@ -86,6 +88,7 @@ export type CodingContext = {
   predecessorRunId?: string;
   predecessorResultId?: string;
   revision?: string;
+  documentVersions?: DocumentVersionPin[];
 };
 
 export type CommandDraft = { instructions: string } & (
