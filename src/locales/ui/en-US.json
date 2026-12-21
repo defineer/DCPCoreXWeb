@@ -150,7 +150,7 @@
   "Page.ResetPassword": "Reset password",
   "Page.Login": "Sign in",
   "Page.Logout": "Sign out",
-  "Auth.SignInTitle": "Sign in to your account",
+  "Auth.SignInTitle": "Login",
   "Auth.ChallengeFailed": "Sign-in could not start. Please try again later.",
   "Auth.Forgot": "Forgot password?",
   "Auth.Code": "Verification code",

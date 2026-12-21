@@ -150,7 +150,7 @@
   "Page.ResetPassword": "Parolayı sıfırla",
   "Page.Login": "Oturum aç",
   "Page.Logout": "Oturumu kapat",
-  "Auth.SignInTitle": "Hesabınızda oturum açın",
+  "Auth.SignInTitle": "Giriş",
   "Auth.ChallengeFailed": "Oturum açma işlemi başlatılamadı. Lütfen daha sonra tekrar deneyin.",
   "Auth.Forgot": "Parolanızı mı unuttunuz?",
   "Auth.Code": "Doğrulama kodu",

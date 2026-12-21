@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useSession } from '@/app/session';
 import { useWorkspace } from '@/app/workspace';
+import { formIsDirty } from '@/shared/forms';
 import { useGlobalization } from '@/shared/globalization';
 import { withQuery } from '@/shared/http';
 import { useResource } from '@/shared/resource';
 import { DataTable, type Column } from '@/shared/ui/data-table';
+import { useDialogManager } from '@/shared/ui/dialog-manager';
 import { DefinitionList, Page, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, SelectField, TextAreaField, WorkspaceIcon } from '@/shared/ui/primitives';
 import { Toolbar } from '@/shared/ui/toolbar';
@@ -76,6 +78,7 @@ export function AgentCommand() {
   const { canAction, canPage } = useWorkspace();
   const { t } = useGlobalization();
   const navigate = useNavigate();
+  const confirm = useDialogManager();
   const allowed = useAgentPageAccess(agentPages.command);
   const [taskParams, setTaskParams] = useSearchParams();
   const taskId = taskParams.get('agentTaskId');
@@ -119,6 +122,14 @@ export function AgentCommand() {
     }
   }
 
+  async function close() {
+    if (sending.current) return;
+    if (formIsDirty(emptyCommand, draft) && !await confirm({
+      message: t('Common.Unsaved'), accept: t('Common.Discard'), reject: t('Common.Continue'),
+    })) return;
+    navigate('/index');
+  }
+
   return <Page id="AgentCommand" title={t('Agent.Command.Title')}>
     {!allowed ? <StatusPanel kind="denied" /> : <>
       <Toolbar operation="AgentCommand" actions={[
@@ -126,6 +137,8 @@ export function AgentCommand() {
           allowed: canCreateTask, run: () => setTaskParams({ agentTaskId: '' }) },
         { key: 'executions', label: t('Agent.Execution.Title'), icon: <WorkspaceIcon name="search" />,
           allowed: canPage(agentPages.list), run: () => navigate(executionListPath) },
+        { key: 'close', label: t('Close', undefined, 'Core'), icon: <WorkspaceIcon name="back" />,
+          allowed: taskId === null, enabled: !pending, run: close },
       ]} />
       {taskId !== null ? <AgentTaskEntry key={taskParams.toString()} taskId={taskId} canSubmit={canCreateTask}
         analysisRunId={analysisRunId} analysisResultId={analysisResultId} updatePlan={taskParams.get('planUpdate') === '1'}
@@ -206,6 +219,7 @@ export function AgentExecutionList() {
     {!allowed ? <StatusPanel kind="denied" /> : <>
       <Toolbar operation="AgentExecutionList" actions={[
         { key: 'refresh', label: t('Refresh', undefined, 'Core'), icon: <WorkspaceIcon name="refresh" />, run: result.refresh },
+        { key: 'close', label: t('Close', undefined, 'Core'), icon: <WorkspaceIcon name="back" />, run: () => navigate('/index') },
       ]} />
       <PageGroup title={t('Agent.Execution.Title')}>
         {result.state === 'loading' ? <StatusPanel kind="loading" />
@@ -328,6 +342,8 @@ export function AgentExecutionDetail() {
         { key: 'back', label: t('Agent.Execution.Title'), icon: <WorkspaceIcon name="back" />,
           allowed: canPage(agentPages.list), run: () => navigate(executionListPath) },
         { key: 'refresh', label: t('Refresh', undefined, 'Core'), icon: <WorkspaceIcon name="refresh" />, run: refresh },
+        { key: 'close', label: t('Close', undefined, 'Core'), icon: <WorkspaceIcon name="back" />,
+          enabled: !stopping, run: () => navigate('/index') },
       ]} />
       {!validId ? <StatusPanel kind="empty" />
         : result.state === 'error' ? <StatusPanel kind="error" error={result.error} retry={refresh} />
