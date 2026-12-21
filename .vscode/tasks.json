@@ -24,6 +24,24 @@
             "problemMatcher": []
         },
         {
+            "label": "Start DCPCoreXWeb HTTPS",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoLogo",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "RemoteSigned",
+                "-File",
+                "${workspaceFolder}/.vscode/start-nginx.ps1"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "dependsOn": ["Start DCPCoreXWeb Vite"],
+            "problemMatcher": []
+        },
+        {
             "label": "Start DCPCoreXWeb Vite",
             "type": "process",
             "command": "powershell.exe",

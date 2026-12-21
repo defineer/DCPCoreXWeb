@@ -8,7 +8,7 @@
             "type": "editor-browser",
             "request": "launch",
             "name": "DCPCoreXWeb (Integrated Browser)",
-            "preLaunchTask": "Start DCPCoreXWeb Vite",
+            "preLaunchTask": "Start DCPCoreXWeb HTTPS",
             "url": "https://dcpcore.com:18443/login",
             "webRoot": "${workspaceFolder}"
         }
