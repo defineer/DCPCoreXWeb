@@ -26,12 +26,22 @@ const historySchema = z.object({
   occurredAtUtc: z.string(),
   reasonCode: z.string().nullish(),
 });
-const stageResultSchema = z.object({ runId: unsignedId, resultId: z.string() });
+const stageResultSchema = z.object({ runId: unsignedId, resultId: z.string(), predecessorRunId: unsignedId.nullish() });
+const stageReviewSchema = z.object({
+  reviewId: unsignedId,
+  sourceRunId: unsignedId.optional(),
+  questions: z.array(z.object({ question: z.string(), blocking: z.boolean() })),
+  answers: z.array(z.string().nullable()),
+  feedback: z.string().nullish(),
+});
+export type AgentStageReviewView = z.infer<typeof stageReviewSchema>;
+
 const detailSchema = z.object({
   run: runSchema,
   agentTaskId: unsignedId.nullish(),
   latestAnalysis: stageResultSchema.nullish(),
   latestArchitecture: stageResultSchema.nullish(),
+  latestDevelopment: stageResultSchema.nullish(),
   resultId: z.string().nullish(),
   instructions: z.string().nullish(),
   predecessorRunId: unsignedId.nullish(),
@@ -40,6 +50,8 @@ const detailSchema = z.object({
   answer: z.string().nullish(),
   history: z.array(historySchema),
   documentVersions: z.array(documentVersionPin).nullish(),
+  stageReview: stageReviewSchema.nullish(),
+  appliedStageReview: stageReviewSchema.nullish(),
 });
 
 const changeSchema = z.object({
@@ -70,6 +82,30 @@ const agentTaskSchema = z.object({
   productVersion: z.string(),
 });
 
+export type AgentTask = z.infer<typeof agentTaskSchema>;
+
+const taskOverviewSchema = z.object({
+  task: agentTaskSchema,
+  stages: z.array(z.object({
+    agentDefinitionKey: z.enum(['AnalystAgent', 'ArchitectAgent', 'DeveloperAgent']),
+    latestRun: runSchema.nullish(),
+    latestResult: stageResultSchema.nullish(),
+  })),
+});
+
+export const agentTaskPageSize = 25;
+
+export function searchAgentTasks(http: HttpClientManager, search: string, beforeTaskId: string | undefined, signal: AbortSignal) {
+  return http.json(withQuery(endpoint + 'searchagenttasks', {
+    ...(search ? { search } : {}), ...(beforeTaskId ? { beforeTaskId } : {}),
+  }),
+    z.array(agentTaskSchema), { signal });
+}
+
+export function getAgentTaskOverview(http: HttpClientManager, agentTaskId: string, signal: AbortSignal) {
+  return http.json(withQuery(endpoint + 'getagenttaskoverview', { agentTaskId }), taskOverviewSchema, { signal });
+}
+
 export type AgentTaskDraft = Pick<z.infer<typeof agentTaskSchema>, 'originalRequest' | 'productKeyName' | 'productVersion'>;
 
 export function createAgentTask(http: HttpClientManager, draft: AgentTaskDraft) {
@@ -80,7 +116,14 @@ export function getAgentTask(http: HttpClientManager, agentTaskId: string, signa
   return http.json(withQuery(endpoint + 'getagenttask', { agentTaskId }), agentTaskSchema, { signal });
 }
 
+export function saveAgentStageReview(http: HttpClientManager, body: {
+  runId: string; resultId: string; previousReviewId: string; answers: string[]; feedback: string;
+}) {
+  return http.json(endpoint + 'saveagentstagereview', stageReviewSchema, { method: 'POST', body });
+}
+
 export type CodingContext = {
+  revisionReviewId?: string;
   agentTaskId?: string;
   productKeyName: string;
   productVersion: string;

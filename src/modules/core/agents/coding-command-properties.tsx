@@ -8,6 +8,9 @@ import { Button, Field, SelectField } from '@/shared/ui/primitives';
 import { agentRunPageSize, getAgentCommand, listAgentCommands, type CodingContext } from './agent-command-api';
 import { agentPages } from './agent-permissions';
 
+import { CodingRepositorySelect } from './coding-repository-select';
+import type { useCodingRepositories } from './coding-repository-api';
+
 const previousRole: Record<string, string> = {
   ArchitectAgent: 'AnalystAgent', DeveloperAgent: 'ArchitectAgent', TesterAgent: 'DeveloperAgent',
 };
@@ -24,7 +27,9 @@ export function validCodingContext(context: CodingContext) {
 
 type Props = { context: CodingContext; disabled: boolean; onChange: (context: CodingContext) => void };
 
-export function CodingCommandProperties({ agent, context, disabled, onChange }: Props & { agent: string }) {
+export function CodingCommandProperties({ agent, context, disabled, onChange, repositories }: Props & {
+  agent: string; repositories: ReturnType<typeof useCodingRepositories>;
+}) {
   const { t } = useGlobalization();
   const { canPage } = useWorkspace();
   const locked = disabled || !!context.predecessorRunId;
@@ -32,12 +37,10 @@ export function CodingCommandProperties({ agent, context, disabled, onChange }: 
   const error = (value: string) => safeKey(value) ? undefined : t('Agent.Command.Invalid');
   return <PageGroup title={t('Agent.Command.Coding')}>
     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-      <Field label={t('Agent.Command.Product')} value={context.productKeyName} maxLength={50} required
-        error={error(context.productKeyName)} disabled={locked} onChange={productKeyName => onChange({ ...context, productKeyName })} />
+      <CodingRepositorySelect repositories={repositories} value={context.productKeyName}
+        disabled={locked} onChange={productKeyName => onChange({ ...context, productKeyName })} />
       <Field label={t('Agent.Command.Version')} value={context.productVersion} maxLength={50} required
         error={error(context.productVersion)} disabled={locked} onChange={productVersion => onChange({ ...context, productVersion })} />
-      <Field label={t('Agent.Command.Task')} value={context.taskId} placeholder={t('Agent.Command.Auto')} maxLength={50}
-        error={context.taskId ? error(context.taskId) : undefined} disabled={locked} onChange={taskId => onChange({ ...context, taskId })} />
       {source && canPage(agentPages.list) && canPage(agentPages.detail) &&
         <PredecessorPicker key={source} role={source} context={context} disabled={disabled} onChange={onChange} />}
     </div>
@@ -60,7 +63,7 @@ function PredecessorPicker({ role, context, disabled, onChange }: Props & { role
   const run = data?.run;
 
   function removePredecessor() {
-    onChange({ ...context, predecessorRunId: undefined, predecessorResultId: undefined });
+    onChange({ ...context, taskId: '', predecessorRunId: undefined, predecessorResultId: undefined });
   }
 
   if (selected) {

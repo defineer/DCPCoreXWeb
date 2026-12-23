@@ -16,7 +16,10 @@ import { activeAgentStates, agentRunPageSize, getAgentCommand, listAgentCommands
   stopAgentCommand, submitAgentCommand, type AgentCommandDetail, type AgentRun, type AgentRunHistory, type CommandDraft } from './agent-command-api';
 import { agentActions, agentPages } from './agent-permissions';
 import { AgentTaskEntry } from './agent-task-entry';
+import { AgentTaskOverview } from './agent-task-overview';
+import { AgentTaskPicker } from './agent-task-picker';
 import { AgentTaskStages, agentStageIndex } from './agent-task-stages';
+import { useCodingRepositories } from './coding-repository-api';
 import { CodingChanges } from './coding-changes';
 import { CodingCommandProperties, validCodingContext } from './coding-command-properties';
 
@@ -43,7 +46,7 @@ function AgentCommandCommonProperties({ draft, disabled, onChange }: {
     onChange(type === 'CodingCommand'
       ? {
         type, instructions: draft.instructions, agent: 'AnalystAgent',
-        context: { productKeyName: 'DCPCoreX', productVersion: '1.0', taskId: '' },
+        context: { productKeyName: '', productVersion: '', taskId: '' },
       }
       : { type: 'TextCommand', instructions: draft.instructions });
   }
@@ -52,7 +55,7 @@ function AgentCommandCommonProperties({ draft, disabled, onChange }: {
     if (draft.type !== 'CodingCommand') return;
     onChange({
       ...draft, agent,
-      context: { ...draft.context, predecessorRunId: undefined, predecessorResultId: undefined },
+      context: { ...draft.context, taskId: '', predecessorRunId: undefined, predecessorResultId: undefined },
     });
   }
 
@@ -82,18 +85,22 @@ export function AgentCommand() {
   const allowed = useAgentPageAccess(agentPages.command);
   const [taskParams, setTaskParams] = useSearchParams();
   const taskId = taskParams.get('agentTaskId');
+  const taskOverview = taskParams.get('overview') === '1';
+  const [taskPickerOpen, setTaskPickerOpen] = useState(false);
   const analysisRunId = taskParams.get('analysisRunId');
   const analysisResultId = taskParams.get('analysisResultId');
   const canCreateTask = allowed && canAction(agentPages.command, agentActions.submit);
   const [draft, setDraft] = useState<CommandDraft>(emptyCommand);
   const { instructions } = draft;
+  const repositories = useCodingRepositories(true, canCreateTask && taskId === null && draft.type === 'CodingCommand');
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   const requestKey = useRef<string | undefined>(undefined);
   const sending = useRef(false);
   const canSubmit = allowed && canAction(agentPages.command, agentActions.submit) && !pending &&
     instructions.trim().length > 0 && instructions.length <= maxAgentCommandLength &&
-    (draft.type !== 'CodingCommand' || validCodingContext(draft.context));
+    (draft.type !== 'CodingCommand' || (validCodingContext(draft.context) && repositories.state === 'ready' &&
+      repositories.data.some(repository => repository.productKeyName === draft.context.productKeyName)));
 
   function edit(value: CommandDraft) {
     setDraft(value);
@@ -135,21 +142,31 @@ export function AgentCommand() {
       <Toolbar operation="AgentCommand" actions={[
         { key: 'new-task', label: t('Agent.Task.New'), icon: <WorkspaceIcon name="add" />,
           allowed: canCreateTask, run: () => setTaskParams({ agentTaskId: '' }) },
+        { key: 'select-task', label: t('Agent.Task.Select'), icon: <WorkspaceIcon name="search" />,
+          enabled: !pending, run: () => setTaskPickerOpen(true) },
         { key: 'executions', label: t('Agent.Execution.Title'), icon: <WorkspaceIcon name="search" />,
           allowed: canPage(agentPages.list), run: () => navigate(executionListPath) },
         { key: 'close', label: t('Close', undefined, 'Core'), icon: <WorkspaceIcon name="back" />,
           allowed: taskId === null, enabled: !pending, run: close },
       ]} />
-      {taskId !== null ? <AgentTaskEntry key={taskParams.toString()} taskId={taskId} canSubmit={canCreateTask}
+      {taskPickerOpen && <AgentTaskPicker onClose={() => setTaskPickerOpen(false)}
+        onSelect={agentTaskId => {
+          setTaskPickerOpen(false);
+          setTaskParams({ agentTaskId, overview: '1' });
+        }} />}
+      {taskId && taskOverview ? <AgentTaskOverview key={taskId} taskId={taskId} canSubmit={canCreateTask}
+        onStart={() => setTaskParams({ agentTaskId: taskId })} onClose={() => setTaskParams({})} />
+        : taskId !== null ? <AgentTaskEntry key={taskParams.toString()} taskId={taskId} canSubmit={canCreateTask}
         analysisRunId={analysisRunId} analysisResultId={analysisResultId} updatePlan={taskParams.get('planUpdate') === '1'}
         updateAnalysis={taskParams.get('analysisUpdate') === '1'} previousAnalysisRunId={taskParams.get('previousAnalysisRunId')}
+        revisionRunId={taskParams.get('revisionRunId')} revisionReviewId={taskParams.get('revisionReviewId')}
         onSaved={agentTaskId => setTaskParams({ agentTaskId }, { replace: true })}
         onClose={() => setTaskParams({})}
         onStarted={runId => {
           if (canPage(agentPages.detail)) navigate(executionPath(runId));
         }} /> : <form className="grid min-w-0 gap-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
         <AgentCommandCommonProperties draft={draft} disabled={pending} onChange={edit} />
-        {draft.type === 'CodingCommand' && <CodingCommandProperties agent={draft.agent} context={draft.context}
+        {draft.type === 'CodingCommand' && <CodingCommandProperties agent={draft.agent} context={draft.context} repositories={repositories}
           disabled={pending} onChange={context => edit({ ...draft, context })} />}
         <div className="grid min-w-0 gap-3">
           {failure != null && <div className="grid gap-2">
@@ -341,6 +358,10 @@ export function AgentExecutionDetail() {
       <Toolbar operation="AgentExecutionDetail" actions={[
         { key: 'back', label: t('Agent.Execution.Title'), icon: <WorkspaceIcon name="back" />,
           allowed: canPage(agentPages.list), run: () => navigate(executionListPath) },
+        { key: 'task', label: t('Agent.Task.Overview'), icon: <WorkspaceIcon name="view" />,
+          allowed: !!linkedTaskId && canPage(agentPages.command), run: () => {
+            if (linkedTaskId) navigate(withQuery('/agentcommand', { agentTaskId: linkedTaskId, overview: '1' }));
+          } },
         { key: 'refresh', label: t('Refresh', undefined, 'Core'), icon: <WorkspaceIcon name="refresh" />, run: refresh },
         { key: 'close', label: t('Close', undefined, 'Core'), icon: <WorkspaceIcon name="back" />,
           enabled: !stopping, run: () => navigate('/index') },

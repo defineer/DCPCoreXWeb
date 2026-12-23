@@ -1,0 +1,1 @@
+Development verification input. The exact smoke-test marker is DCP-LIVE-AD-20261223. This is synthetic test data. The requested implementation is a single UTF-8 text fixture containing that marker.

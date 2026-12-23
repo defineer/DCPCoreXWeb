@@ -21,6 +21,8 @@ export const coreRoutes: CoreRoute[] = [
     load: async () => (await import('./json-objects/json-object-list')).JsonObjectList },
   { pageKey: 'WebAgentDashboard', path: '/agentdashboard', label: 'Agent.Dashboard',
     load: async () => (await import('./agents/agent-dashboard')).AgentDashboard },
+  { pageKey: 'WebCodingRepositoryList', path: '/codingrepositorylist', label: 'Agent.Repository.List',
+    load: async () => (await import('./agents/coding-repository-list')).CodingRepositoryList },
   { pageKey: 'WebAgentCommand', path: '/agentcommand', label: 'Agent.Command.Title',
     load: async () => (await import('./agents/agent-commands')).AgentCommand },
   { pageKey: 'WebAgentExecutionList', path: '/agentexecutionlist', label: 'Agent.Execution.Title',

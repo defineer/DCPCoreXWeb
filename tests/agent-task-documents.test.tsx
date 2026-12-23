@@ -6,9 +6,10 @@ import { AgentTaskEntry } from '@/modules/core/agents/agent-task-entry';
 import { GlobalizationProvider } from '@/shared/globalization';
 import { DialogManager } from '@/shared/ui/dialog-manager';
 
-const { http, getAgentTask, submitAgentCommand } = vi.hoisted(() => ({
+const { http, getAgentTask, getAgentCommand, submitAgentCommand } = vi.hoisted(() => ({
   http: { json: vi.fn(), file: vi.fn() },
   getAgentTask: vi.fn(),
+  getAgentCommand: vi.fn(),
   submitAgentCommand: vi.fn(),
 }));
 
@@ -17,6 +18,7 @@ vi.mock('@/app/workspace', () => ({ useWorkspace: () => ({ preferences: undefine
 vi.mock('@/modules/core/agents/agent-command-api', async importOriginal => ({
   ...await importOriginal<typeof import('@/modules/core/agents/agent-command-api')>(),
   getAgentTask,
+  getAgentCommand,
   submitAgentCommand,
 }));
 
@@ -43,12 +45,20 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('uses the shared task collection and sends the selected version only on explicit Analysis', async () => {
+it.each(['Analysis', 'Architecture'] as const)('pins a selected version only on explicit %s submission', async stage => {
+  const planning = stage === 'Architecture';
+  const resultId = '42f491b6-96f3-4044-8cc3-dbbeb8571155';
+  getAgentCommand.mockResolvedValue({
+    agentTaskId: taskId, resultId, run: { runId: '5', state: 'Completed', agentDefinitionKey: 'AnalystAgent', taskId: '5' },
+    documentVersions: [{ documentObjectId: documentId, versionId: latest, contentDigest: digest }],
+  });
   render(<GlobalizationProvider language="en-US"><DialogManager>
-    <AgentTaskEntry taskId={taskId} analysisRunId={null} analysisResultId={null} updatePlan={false} updateAnalysis={false}
+    <AgentTaskEntry taskId={taskId} analysisRunId={planning ? '5' : null} analysisResultId={planning ? resultId : null}
+      updatePlan={false} updateAnalysis={false}
       canSubmit onSaved={() => {}} onStarted={() => {}} onClose={() => {}} />
   </DialogManager></GlobalizationProvider>);
   const user = userEvent.setup();
+  if (planning) await screen.findByText(`Document ${documentId}, version ${latest}`);
   await user.click(await screen.findByRole('button', { name: 'Documents' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Documents' }));
   await dialog.findByText('scope.txt');
@@ -69,7 +79,7 @@ it('uses the shared task collection and sends the selected version only on expli
   expect(submitAgentCommand).not.toHaveBeenCalled();
 
   await user.click(dialog.getByRole('button', { name: 'Close' }));
-  await user.click(screen.getByRole('button', { name: 'Do Analysis' }));
+  await user.click(screen.getByRole('button', { name: planning ? 'Design Solution' : 'Do Analysis' }));
   await waitFor(() => expect(submitAgentCommand).toHaveBeenCalledOnce());
   expect(submitAgentCommand.mock.calls[0][2].context.documentVersions).toEqual([
     { documentObjectId: documentId, versionId: first, contentDigest: digest },

@@ -2,12 +2,16 @@ import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNod
 import { Link, useNavigate } from 'react-router-dom';
 import { useSession } from '@/app/session';
 import { useGlobalization } from '@/shared/globalization';
+import type { DocumentVersionPin } from '@/shared/document-operations';
 import { withQuery } from '@/shared/http';
 import { useResource } from '@/shared/resource';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, Modal } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
-import { activeAgentStates, getAgentCommand, submitAgentCommand, type AgentCommandDetail } from './agent-command-api';
+import { activeAgentStates, getAgentCommand, submitAgentCommand, type AgentCommandDetail, type AgentStageReviewView } from './agent-command-api';
+
+import { AgentStageAttachments } from './agent-stage-attachments';
+import { AgentStageReview, hasUnansweredQuestions } from './agent-stage-review';
 
 const stages = [
   { key: 'Analysis', role: 'AnalystAgent' },
@@ -34,9 +38,13 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   const [selected, setSelected] = useState(currentStage);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [generateDraft, setGenerateDraft] = useState<AgentCommandDetail>();
+  const [generateReviewId, setGenerateReviewId] = useState<string>();
+  const [generatePins, setGeneratePins] = useState<readonly DocumentVersionPin[]>([]);
+  const [generatePinsChanged, setGeneratePinsChanged] = useState(false);
+  const [savedReviews, setSavedReviews] = useState<Record<string, AgentStageReviewView>>({});
   const [submitting, setSubmitting] = useState(false);
   const [generationFailure, setGenerationFailure] = useState<unknown>();
-  const submission = useRef<{ resultId: string; key: string } | undefined>(undefined);
+  const submission = useRef<{ identity: string; key: string } | undefined>(undefined);
   const sending = useRef(false);
   const { predecessorRunId, predecessorResultId } = current;
   const load = useCallback(async (signal: AbortSignal) => {
@@ -59,6 +67,13 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   const stageDetail = (index: number) => index === currentStage ? current :
     earlier.state === 'ready' ? earlier.data.results[index] : undefined;
   const detail = stageDetail(selected);
+  const reviewFor = (item?: AgentCommandDetail) => {
+    if (!item) return undefined;
+    const saved = savedReviews[item.run.runId];
+    const current = item.stageReview;
+    return saved && (!current || BigInt(saved.reviewId) >= BigInt(current.reviewId)) ? saved : current;
+  };
+  const review = reviewFor(detail);
   const analysis = stageDetail(0);
   const plan = stageDetail(1);
   const development = stageDetail(2);
@@ -76,14 +91,19 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   const stageRunning = !!detail && (activeAgentStates.has(detail.run.state) || detail.run.state === 'CancelPending');
   const showAnalysisAction = canStartStage && !stageRunning && selected === 0;
   const showDesignAction = canStartStage && !stageRunning && selected === 1 && !!planSource;
+  const canDesign = analysis?.run.runId !== planSource?.runId || !hasUnansweredQuestions(reviewFor(analysis));
   const analysisLabel = t('Agent.Task.StartAnalysis');
   const designLabel = t('Agent.Task.DesignSolution');
-  const canGenerate = canStartStage && !planOutdated && !!latestAnalysis && !!latestArchitecture &&
+  const canGenerate = canStartStage && !planOutdated && !hasUnansweredQuestions(reviewFor(plan)) &&
+    !!latestAnalysis && !!latestArchitecture &&
     plan?.run.state === 'Completed' && plan.run.runId === latestArchitecture.runId &&
     plan.resultId === latestArchitecture.resultId && !!plan.revision && !!plan.answer &&
     !!plan.run.taskId && !!plan.run.productKeyName && !!plan.run.productVersion;
+  const planAlreadyImplemented = !!plan && current.latestDevelopment?.predecessorRunId === plan.run.runId;
+  const revisionIsCurrent = generateReviewId ? development && reviewFor(development)?.reviewId === generateReviewId &&
+    (!current.latestDevelopment || current.latestDevelopment.runId === development.run.runId) : !planAlreadyImplemented;
   const draftIsCurrent = canGenerate && generateDraft?.run.runId === plan.run.runId &&
-    generateDraft.resultId === plan.resultId && generateDraft.revision === plan.revision;
+    generateDraft.resultId === plan.resultId && generateDraft.revision === plan.revision && !!revisionIsCurrent;
   const invalidLink = earlier.state === 'ready' && earlier.data.invalidAt !== null && selected <= earlier.data.invalidAt;
   const stageLabel = (index: number) => t('Agent.Task.Stage.' + stages[index].key);
 
@@ -118,7 +138,27 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   function openGenerate() {
     if (!canGenerate) return;
     setGenerationFailure(undefined);
+    setGenerateReviewId(undefined);
+    setGeneratePins(plan.documentVersions ?? []);
+    setGeneratePinsChanged(false);
     setGenerateDraft(plan);
+  }
+
+  function revise(snapshot: AgentStageReviewView) {
+    if (!detail || snapshot.reviewId === '0') return;
+    if (selected === 2) {
+      if (!canGenerate) return;
+      openGenerate();
+      setGenerateReviewId(snapshot.reviewId);
+      setGeneratePins(detail.documentVersions ?? []);
+      setGeneratePinsChanged(true);
+      return;
+    }
+    if (selected === 1 && (!planSource || !canDesign)) return;
+    navigate(withQuery('/agentcommand', {
+      agentTaskId: taskId, revisionRunId: detail.run.runId, revisionReviewId: snapshot.reviewId,
+      ...(selected === 1 && planSource ? { analysisRunId: planSource.runId, analysisResultId: planSource.resultId } : {}),
+    }));
   }
 
   async function submitGenerate() {
@@ -130,8 +170,9 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
     setSubmitting(true);
     setGenerationFailure(undefined);
     const resultId = generateDraft.resultId;
-    const key = submission.current?.resultId === resultId ? submission.current.key : crypto.randomUUID();
-    submission.current = { resultId, key };
+    const identity = JSON.stringify([resultId, generateReviewId, generatePinsChanged ? generatePins : null]);
+    const key = submission.current?.identity === identity ? submission.current.key : crypto.randomUUID();
+    submission.current = { identity, key };
     try {
       const run = await submitAgentCommand(http, key, {
         type: 'CodingCommand', agent: 'DeveloperAgent', instructions: 'Implement the reviewed Architecture result.',
@@ -139,6 +180,8 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
           agentTaskId: taskId, productKeyName: source.productKeyName, productVersion: source.productVersion,
           taskId: source.taskId, predecessorRunId: source.runId, predecessorResultId: resultId,
           revision: generateDraft.revision,
+          revisionReviewId: generateReviewId,
+          documentVersions: generatePinsChanged ? [...generatePins] : undefined,
         },
       });
       setGenerateDraft(undefined);
@@ -185,10 +228,10 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
           {showAnalysisAction && <Button variant="primary" onClick={openAnalysis}>
             {planSource ? t('Agent.Task.UpdateAction', { action: analysisLabel }) : analysisLabel}
           </Button>}
-          {showDesignAction && <Button variant="primary" onClick={openPlan}>
+          {showDesignAction && <Button variant="primary" disabled={!canDesign} onClick={openPlan}>
             {planUpdate ? t('Agent.Task.UpdateAction', { action: designLabel }) : designLabel}
           </Button>}
-          {selected === 2 && !stageRunning && canGenerate && <Button variant="primary" onClick={openGenerate}>
+          {selected === 2 && !stageRunning && canGenerate && !planAlreadyImplemented && <Button variant="primary" onClick={openGenerate}>
             {t('Agent.Task.Generate')}
           </Button>}
           {detail && <Button onClick={() => setDetailsOpen(true)}>{t('Common.Details')}</Button>}
@@ -212,6 +255,21 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
             </li>)}
           </ul>
         </section>}
+        {detail?.resultId && review && <AgentStageReview key={detail.run.runId + ':' + review.reviewId}
+          runId={detail.run.runId} resultId={detail.resultId} review={review} canEdit={canStartStage}
+          onSaved={saved => setSavedReviews(previous => ({ ...previous, [detail.run.runId]: saved }))}
+          onRevise={(selected === 0 && detail.run.runId === latestAnalysis?.runId) ||
+            (selected === 1 && detail.run.runId === latestArchitecture?.runId && canDesign) ||
+            (selected === 2 && canGenerate && (!current.latestDevelopment ||
+              detail.run.runId === current.latestDevelopment.runId)) ? revise : undefined} />}
+        {detail?.appliedStageReview && <details className="grid min-w-0 text-sm">
+          <summary>{t('Agent.StageReview.Applied', { runId: detail.appliedStageReview.sourceRunId ?? '' })}</summary>
+          <DefinitionList items={detail.appliedStageReview.questions.flatMap<[string, string]>((question, index) => {
+            const answer = detail.appliedStageReview?.answers[index];
+            return answer ? [[question.question, answer]] : [];
+          })} />
+          {detail.appliedStageReview.feedback && <p className="whitespace-pre-wrap break-words">{detail.appliedStageReview.feedback}</p>}
+        </details>}
         {detail ? detail.answer
           ? <div className="whitespace-pre-wrap break-words text-sm">{detail.answer}</div>
           : <p className="text-sm text-muted-foreground">{t(activeAgentStates.has(detail.run.state)
@@ -221,7 +279,7 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
             : invalidLink ? <p role="alert" className="text-sm">{t('Agent.Task.StageLinkInvalid')}</p>
             : <p className="text-sm text-muted-foreground">{t('Agent.Task.StageEmpty')}</p>}
       </div>
-      {generateDraft && <Modal title={t('Agent.Task.Generate')} workspace
+      {generateDraft && <Modal title={t(generateReviewId ? 'Agent.StageReview.RequestRevision' : 'Agent.Task.Generate')} workspace
         onClose={() => { if (!sending.current) setGenerateDraft(undefined); }}>
         <div className="grid gap-3">
           <DefinitionList items={[
@@ -231,10 +289,17 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
             [t('Agent.Execution.Revision'), generateDraft.revision],
           ]} />
           <div className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-sm">{generateDraft.answer}</div>
+          {generateReviewId && review?.feedback && <PageGroup title={t('Agent.StageReview.Feedback')}>
+            <p className="whitespace-pre-wrap break-words">{review.feedback}</p>
+          </PageGroup>}
+          <AgentStageAttachments taskId={taskId} pins={generatePins} canEdit={draftIsCurrent && !submitting}
+            inherited={(generateReviewId ? development?.documentVersions : generateDraft.documentVersions) ?? []}
+            onChange={next => { setGeneratePins(next); setGeneratePinsChanged(true); }} />
+          {generatePinsChanged && <p role="status">{t('Agent.StageReview.AttachmentChanges')}</p>}
           {!draftIsCurrent && <p role="status" className="text-sm">{t('Agent.Task.Outdated')}</p>}
           {generationFailure != null && <StatusPanel kind="error" error={generationFailure} />}
           <Button variant="primary" disabled={submitting || !draftIsCurrent} onClick={() => void submitGenerate()}>
-            {t('Agent.Task.SubmitGenerate')}
+            {t(generateReviewId ? 'Agent.StageReview.SubmitRevision' : 'Agent.Task.SubmitGenerate')}
           </Button>
         </div>
       </Modal>}

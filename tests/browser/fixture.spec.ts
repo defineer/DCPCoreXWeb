@@ -150,7 +150,7 @@ test('sends a replayable Agent Command and shows the committed answer after Stop
 test('Agent Task saves independently and starts Analysis with its exact task ID', async ({ page }) => {
   await mockApi(page, { customerId: 0, agentCommands: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  const draft = { originalRequest: 'Review the search requirements', productKeyName: 'DCPCoreX', productVersion: '1.0' };
+  const draft = { originalRequest: 'Review the search requirements', productKeyName: 'DCPCoreXWeb', productVersion: '1.0' };
   const agentTaskId = '9007199254740993';
   const run = { runId: '91', state: 'Accepted', stateRevision: '1', acceptedAtUtc: '2026-12-20T10:00:00Z' };
   const resultId = '7314dde0-92d4-4b06-88ea-328ca6bd0571';
@@ -161,6 +161,10 @@ test('Agent Task saves independently and starts Analysis with its exact task ID'
   await page.route('**/api/agent/**', route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname.endsWith('/getcodingrepositorychoices')) return route.fulfill({ json: [
+      { id: 1, productKeyName: 'DCPCoreX', displayName: 'DCPCoreX', isActive: true, isProvisioned: true },
+      { id: 2, productKeyName: 'DCPCoreXWeb', displayName: 'DCPCoreXWeb', isActive: true, isProvisioned: true },
+    ] });
     if (url.pathname.endsWith('/createagenttask')) {
       expect(request.headers()['x-dcp-csrf']).toBe(signedIn.csrfToken);
       expect(request.postDataJSON()).toEqual(draft);
@@ -204,6 +208,9 @@ test('Agent Task saves independently and starts Analysis with its exact task ID'
   await page.goto('/agentcommand');
   await page.getByRole('button', { name: 'New Agent Task' }).click();
   await page.getByRole('textbox', { name: 'Original request' }).fill(draft.originalRequest);
+  await expect(page.getByRole('button', { name: 'Create Task' })).toBeDisabled();
+  await page.getByRole('combobox', { name: 'Product', exact: true }).selectOption(draft.productKeyName);
+  await page.getByRole('textbox', { name: 'Product version' }).fill(draft.productVersion);
   await page.getByRole('button', { name: 'Create Task' }).click();
   await expect(page).toHaveURL(/agentcommand\?agentTaskId=9007199254740993/);
   await expect(page.getByRole('button', { name: 'Do Analysis' })).toBeEnabled();
@@ -310,6 +317,77 @@ for (const revisedStage of ['Analysis', 'Architecture'] as const) {
   });
 }
 
+test('Coding Repository List edits a registered repository with an explicit Save', async ({ page }) => {
+  await mockApi(page, { customerId: 0, agentCommands: true });
+  let row = { id: 2, productKeyName: 'DCPCoreXWeb', displayName: 'DCPCoreXWeb', isActive: true, isProvisioned: true };
+  await page.route('**/api/agent/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/listcodingrepositories')) return route.fulfill({ json: [row] });
+    if (url.pathname.endsWith('/updatecodingrepository')) {
+      expect(url.searchParams.get('id')).toBe('2');
+      expect(route.request().headers()['x-dcp-csrf']).toBe(signedIn.csrfToken);
+      row = { ...row, ...route.request().postDataJSON() };
+      return route.fulfill({ json: {} });
+    }
+    return route.fallback();
+  });
+  await page.goto('/codingrepositorylist');
+  await page.getByRole('cell', { name: 'DCPCoreXWeb', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Coding repository' });
+  for (const [width, height] of [[390, 844], [844, 390], [768, 1024], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await editor.getByRole('textbox', { name: 'Display name' }).fill('Web UI');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('cell', { name: 'Web UI' })).toBeVisible();
+});
+
+test('Agent Task picker searches and opens the latest stage overview without submitting', async ({ page }) => {
+  await mockApi(page, { customerId: 0, agentCommands: true });
+  const task = { agentTaskId: '9007199254740993', originalRequest: 'Add repository search',
+    productKeyName: 'DCPCoreXWeb', productVersion: '1.0' };
+  const date = '2026-12-20T10:00:00Z';
+  const run = (runId: string, state: string) => ({ runId, state, stateRevision: '1', acceptedAtUtc: date });
+  let submissions = 0;
+  await page.route('**/api/agent/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/searchagenttasks'))
+      return route.fulfill({ json: url.searchParams.get('search') === 'repository' ? [task] : [] });
+    if (url.pathname.endsWith('/getagenttaskoverview')) {
+      expect(url.searchParams.get('agentTaskId')).toBe(task.agentTaskId);
+      return route.fulfill({ json: { task, stages: [
+        { agentDefinitionKey: 'AnalystAgent', latestRun: run('41', 'Completed') },
+        { agentDefinitionKey: 'ArchitectAgent', latestRun: run('42', 'Completed') },
+        { agentDefinitionKey: 'DeveloperAgent', latestRun: run('44', 'Failed'),
+          latestResult: { runId: '43', resultId: '7314dde0-92d4-4b06-88ea-328ca6bd0571' } },
+      ] } });
+    }
+    if (url.pathname.endsWith('/submitagentcommand')) submissions++;
+    return route.fallback();
+  });
+  await page.goto('/agentcommand');
+  await page.getByRole('button', { name: 'Select Agent Task' }).click();
+  const picker = page.getByRole('dialog', { name: 'Select Agent Task' });
+  await expect(picker.getByText('No tasks match your search.')).toBeVisible();
+  await picker.getByRole('textbox', { name: 'Search my tasks' }).fill('repository');
+  await picker.getByRole('textbox', { name: 'Search my tasks' }).press('Enter');
+  await picker.getByRole('cell', { name: task.originalRequest }).click();
+  for (const [width, height] of [[390, 844], [844, 390], [768, 1024], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await expect(picker.getByRole('button', { name: 'Open task' })).toBeEnabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await picker.getByRole('button', { name: 'Open task' }).click();
+  await expect(page).toHaveURL(/agentTaskId=9007199254740993&overview=1/);
+  await expect(page.getByRole('heading', { name: 'Task overview' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Last completed run #43' })).toHaveAttribute('href', '/agentexecutiondetail?runId=43');
+  await expect(page.getByRole('link', { name: 'Open latest run' }).last()).toHaveAttribute('href', '/agentexecutiondetail?runId=44');
+  expect(submissions).toBe(0);
+});
+
 test('Agent Command switches coding properties and follows a specialist handoff', async ({ page }) => {
   await mockApi(page, { customerId: 0, agentCommands: true });
   const resultId = '7314dde0-92d4-4b06-88ea-328ca6bd0571';
@@ -321,6 +399,9 @@ test('Agent Command switches coding properties and follows a specialist handoff'
   const requests: Array<{ requestKey: string; agentDefinitionKey: string; taskContext: object }> = [];
   await page.route('**/api/agent/**', route => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/getcodingrepositorychoices')) return route.fulfill({ json: [
+      { id: 1, productKeyName: 'DCPCoreX', displayName: 'DCPCoreX', isActive: true, isProvisioned: true },
+    ] });
     if (url.pathname.endsWith('/listagentcommands')) return route.fulfill({ json: [source] });
     if (url.pathname.endsWith('/getagentcommand')) {
       const fromSource = url.searchParams.get('runId') === source.runId;
@@ -343,12 +424,15 @@ test('Agent Command switches coding properties and follows a specialist handoff'
   await page.getByRole('textbox', { name: 'Text instructions' }).fill('Check changes');
   await expect(task).toHaveCount(0);
   await mode.selectOption('CodingCommand');
-  await task.fill('../bad');
+  await expect(task).toHaveCount(0);
   await expect(send).toBeDisabled();
   await mode.selectOption('TextCommand');
   await expect(task).toHaveCount(0);
   await mode.selectOption('CodingCommand');
-  await expect(task).toHaveValue('');
+  await expect(task).toHaveCount(0);
+  await expect(send).toBeDisabled();
+  await page.getByRole('combobox', { name: 'Product', exact: true }).selectOption(source.productKeyName);
+  await page.getByRole('textbox', { name: 'Product version' }).fill(source.productVersion);
   for (const role of ['AnalystAgent', 'ArchitectAgent', 'DeveloperAgent']) {
     await agent.selectOption(role);
     await send.click();
@@ -358,7 +442,7 @@ test('Agent Command switches coding properties and follows a specialist handoff'
   await agent.selectOption('TesterAgent');
   await page.getByRole('combobox', { name: /Predecessor run/ }).selectOption(source.runId);
   await page.getByRole('button', { name: 'Use result' }).click();
-  await expect(task).toHaveValue('A1');
+  await expect(task).toHaveCount(0);
   for (const [width, height] of [[390, 844], [844, 390], [768, 1024], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     await expect(send).toBeEnabled();
@@ -370,6 +454,7 @@ test('Agent Command switches coding properties and follows a specialist handoff'
   await expect(page.getByText('PreparingWorkspace')).toBeVisible();
   await expect(page.getByText('00:02:03')).toBeVisible();
   await expect(page.getByText('Check changes')).toBeVisible();
+  await expect(page.getByText('A1', { exact: true })).toBeVisible();
   expect(new Set(requests.map(r => r.requestKey)).size).toBe(4);
   expect(requests[4]).toEqual(requests[3]);
   expect(requests[4]).toMatchObject({ agentDefinitionKey: 'TesterAgent', instructions: 'Check changes',
@@ -377,7 +462,7 @@ test('Agent Command switches coding properties and follows a specialist handoff'
       predecessorRunId: source.runId, predecessorResultId: resultId } });
   await page.goto('/agentexecutionlist');
   await expect(page.getByText('Developer', { exact: true })).toBeVisible();
-  await expect(page.getByText('A1', { exact: true })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Developer' }).getByRole('cell', { name: '—', exact: true })).toBeVisible();
 });
 
 test('coding review confirms the observed revision and separates merge from push', async ({ page }) => {
@@ -764,6 +849,11 @@ async function mockApi(page: Page, options: {
             node(166, 163, 'WebApproveAndMergeCodingAssignment', 'WebFormAction'),
             node(167, 163, 'WebRejectCodingAssignment', 'WebFormAction'),
             node(168, 163, 'WebPushCodingVersionBranch', 'WebFormAction'),
+            node(169, 160, 'WebCodingRepositoryList', 'WebForm', true),
+            node(177, 160, 'WebCodingRepositoryEdit', 'WebForm'),
+            node(178, 169, 'WebAddCodingRepository', 'WebFormAction'),
+            node(179, 169, 'WebEditCodingRepository', 'WebFormAction'),
+            node(180, 177, 'WebSaveCodingRepository', 'WebFormAction'),
           ] : [])].filter(element => !options.excludedGrants?.includes(element.keyName)));
       case '/api/customerservice/getcustomerlicencessimple':
         return reply([{ customerId, licenceId: 3 }]);
