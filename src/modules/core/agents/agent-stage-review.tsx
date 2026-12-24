@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useSession } from '@/app/session';
 import { useGlobalization } from '@/shared/globalization';
+import { DataTable } from '@/shared/ui/data-table';
 import { PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, TextAreaField } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
@@ -16,50 +17,85 @@ export function AgentStageReview({ runId, resultId, review, canEdit, onSaved, on
 }) {
   const { http } = useSession();
   const { t } = useGlobalization();
-  const [answers, setAnswers] = useState(() => review.questions.map((_, index) => review.answers[index] ?? ''));
-  const [feedback, setFeedback] = useState(review.feedback ?? '');
+  const [answerEdits, setAnswerEdits] = useState<Record<number, string>>({});
+  const [feedbackEdit, setFeedbackEdit] = useState<string>();
   const [failure, setFailure] = useState<unknown>();
   const [pending, setPending] = useState(false);
   const saving = useRef(false);
-  const dirty = feedback !== (review.feedback ?? '') || answers.some((answer, index) => answer !== (review.answers[index] ?? ''));
+  const answers = review.questions.map((_, index) => answerEdits[index] ?? review.answers[index] ?? '');
+  const feedback = feedbackEdit ?? review.feedback ?? '';
+  const answersDirty = answers.some((answer, index) => answer !== (review.answers[index] ?? ''));
+  const feedbackDirty = feedback !== (review.feedback ?? '');
 
-  async function save(reportSuccess: boolean) {
+  async function save(section: 'answers' | 'feedback' | 'revision') {
     if (!canEdit || saving.current) return;
     saving.current = true;
     setPending(true);
     setFailure(undefined);
     try {
-      const saved = await saveAgentStageReview(http, { runId, resultId, previousReviewId: review.reviewId, answers, feedback });
+      const saved = await saveAgentStageReview(http, {
+        runId, resultId, previousReviewId: review.reviewId,
+        answers: section === 'answers' ? answers : review.questions.map((_, index) => review.answers[index] ?? ''),
+        feedback: section === 'feedback' ? feedback : review.feedback ?? '',
+      });
       onSaved(saved);
-      if (reportSuccess) toast.success(t('Common.Saved'));
+      if (section === 'answers') setAnswerEdits({});
+      if (section === 'feedback') setFeedbackEdit(undefined);
+      if (section !== 'revision') toast.success(t('Common.Saved'));
       return saved;
     } catch (error) { setFailure(error); }
     finally { saving.current = false; setPending(false); }
   }
 
   async function requestRevision() {
-    if (dirty || saving.current || !onRevise) return;
-    const snapshot = review.reviewId === '0' ? await save(false) : review;
+    if (answersDirty || feedbackDirty || saving.current || !onRevise) return;
+    const snapshot = review.reviewId === '0' ? await save('revision') : review;
     if (snapshot) onRevise(snapshot);
   }
 
-  return <PageGroup title={t('Agent.StageReview.OpenQuestions')}>
-    {!review.questions.length && <p className="text-sm">{t('Agent.StageReview.NoQuestions')}</p>}
-    {review.questions.map((question, index) => <div key={index} className="grid gap-1">
-      <TextAreaField label={question.question} value={answers[index] ?? ''} maxLength={500} rows={2}
-        readOnly={!canEdit || pending} onChange={answer => setAnswers(previous => previous.map((value, current) =>
-          current === index ? answer : value))} />
-      {question.blocking && <p className="text-sm" role="status">{t(review.answers[index]?.trim()
-        ? 'Agent.StageReview.AnswerSaved' : 'Agent.StageReview.Blocking')}</p>}
-    </div>)}
-    <TextAreaField label={t('Agent.StageReview.Feedback')} value={feedback} maxLength={4000} rows={3}
-      readOnly={!canEdit || pending} onChange={setFeedback} />
+  return <div className="grid min-w-0 gap-3">
+    <PageGroup title={t('Agent.StageReview.OpenQuestions')}>
+      {review.questions.length ? <div className="grid min-w-0 gap-2">
+        <DataTable label={t('Agent.StageReview.OpenQuestions')}
+          rows={review.questions.map((question, index) => ({ ...question, index }))} rowId={row => row.index}
+          columns={[
+            { key: 'question', title: t('Agent.StageReview.Question'), width: '40%', render: row => <>
+              {row.question}
+              {row.blocking && <div className="font-medium">{t('Agent.StageReview.Required')}</div>}
+            </> },
+            { key: 'answer', title: t('Agent.StageReview.Answer'), width: '40%', render: row =>
+              <div className="min-w-28">
+                <TextAreaField label={row.question} hideLabel value={answers[row.index]} maxLength={500} rows={2}
+                  readOnly={!canEdit || pending} onChange={answer => setAnswerEdits(previous => ({
+                    ...previous, [row.index]: answer,
+                  }))} />
+              </div> },
+            { key: 'status', title: t('Common.Status'), width: '20%', render: row => <div role="status">
+              {t(review.answers[row.index]?.trim() ? 'Agent.StageReview.AnswerSaved' :
+                row.blocking ? 'Agent.StageReview.Blocking' : 'Agent.StageReview.Unanswered')}
+              {answers[row.index] !== (review.answers[row.index] ?? '') &&
+                <div className="text-muted-foreground">{t('Agent.StageReview.Unsaved')}</div>}
+            </div> },
+          ]} />
+        {canEdit && <div>
+          <Button disabled={!answersDirty || pending} onClick={() => void save('answers')}>
+            {t('Agent.StageReview.SaveAnswers')}
+          </Button>
+        </div>}
+      </div> : <p className="text-sm">{t('Agent.StageReview.NoQuestions')}</p>}
+    </PageGroup>
+    <PageGroup title={t('Agent.StageReview.Feedback')}>
+      <div className="grid gap-2">
+        <TextAreaField label={t('Agent.StageReview.Feedback')} hideLabel value={feedback} maxLength={4000} rows={3}
+          readOnly={!canEdit || pending} onChange={setFeedbackEdit} />
+        {canEdit && <div className="flex flex-wrap gap-2">
+          <Button disabled={!feedbackDirty || pending} onClick={() => void save('feedback')}>{t('Agent.StageReview.Save')}</Button>
+          {onRevise && <Button disabled={answersDirty || feedbackDirty || pending} onClick={() => void requestRevision()}>
+            {t('Agent.StageReview.RequestRevision')}
+          </Button>}
+        </div>}
+      </div>
+    </PageGroup>
     {failure != null && <StatusPanel kind="error" error={failure} />}
-    {canEdit && <div className="flex flex-wrap gap-2">
-      <Button disabled={!dirty || pending} onClick={() => void save(true)}>{t('Agent.StageReview.Save')}</Button>
-      {onRevise && <Button disabled={dirty || pending} onClick={() => void requestRevision()}>
-        {t('Agent.StageReview.RequestRevision')}
-      </Button>}
-    </div>}
-  </PageGroup>;
+  </div>;
 }

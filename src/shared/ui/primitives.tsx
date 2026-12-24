@@ -74,13 +74,13 @@ export function SelectField({ label, value, options, onChange, error, disabled, 
   </label>;
 }
 
-export function TextAreaField({ label, value, onChange, error, readOnly, maxLength, rows = 4 }: {
+export function TextAreaField({ label, value, onChange, error, readOnly, maxLength, rows = 4, hideLabel }: {
   label: string; value: string; onChange: (value: string) => void; error?: string; readOnly?: boolean;
-  maxLength?: number; rows?: number;
+  maxLength?: number; rows?: number; hideLabel?: boolean;
 }) {
   const id = useId();
   return <label className="workspace-field grid gap-1.5 text-sm font-medium" htmlFor={id}>
-    <span id={id + '-label'}>{label}</span>
+    <span id={id + '-label'} className={hideLabel ? 'sr-only' : undefined}>{label}</span>
     <textarea id={id} rows={rows} value={value} readOnly={readOnly} maxLength={maxLength} aria-invalid={Boolean(error)}
       aria-labelledby={id + '-label'}
       aria-describedby={error ? id + '-error' : undefined} className={controlClass} onChange={event => onChange(event.target.value)} />
