@@ -97,7 +97,7 @@ const uiLocations = viteDevelopment ? [
 
 const settings = {
   VITE_UPGRADE_MAP: viteUpgradeMap, VITE_SCRIPT_HASHES: viteScriptHashes, UI_LOCATIONS: uiLocations,
-  VITE_CONNECT_SOURCE: viteDevelopment ? ' wss://' + httpsAuthority : '',
+  VITE_CONNECT_SOURCE: ' wss://' + httpsAuthority,
   HOST: host, BIND: bind ? bind + ':' : '', HTTP_PORT: http, HTTPS_PORT: https, HTTPS_SUFFIX: https === '443' ? '' : ':' + https,
   DIST: quoted(resolve('dist')), CERTIFICATE: quoted(certificate), PRIVATE_KEY: quoted(privateKey),
   UPSTREAM: upstream.origin, MIME_TYPES: quoted(mimeTypes),

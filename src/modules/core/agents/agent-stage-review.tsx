@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useEffect, useRef, useState } from 'react';
 import { useSession } from '@/app/session';
 import { useGlobalization } from '@/shared/globalization';
 import { DataTable } from '@/shared/ui/data-table';
@@ -11,8 +12,10 @@ export function hasUnansweredQuestions(review?: AgentStageReviewView | null) {
   return review?.questions.some((question, index) => question.blocking && !review.answers[index]?.trim()) ?? false;
 }
 
-export function AgentStageReview({ runId, resultId, review, canEdit, onSaved, onRevise }: {
+export function AgentStageReview({ runId, resultId, review, canEdit, approvalSlot, onBlocked, onSaved, onRevise }: {
   runId: string; resultId: string; review: AgentStageReviewView; canEdit: boolean;
+  approvalSlot?: HTMLElement | null;
+  onBlocked: (runId: string, blocked: boolean) => void;
   onSaved: (review: AgentStageReviewView) => void; onRevise?: (review: AgentStageReviewView) => void;
 }) {
   const { http } = useSession();
@@ -27,14 +30,21 @@ export function AgentStageReview({ runId, resultId, review, canEdit, onSaved, on
   const answersDirty = answers.some((answer, index) => answer !== (review.answers[index] ?? ''));
   const feedbackDirty = feedback !== (review.feedback ?? '');
 
-  async function save(section: 'answers' | 'feedback' | 'revision') {
+  const blocked = answersDirty || feedbackDirty || pending;
+  useEffect(() => {
+    onBlocked(runId, blocked);
+    return () => onBlocked(runId, false);
+  }, [blocked, onBlocked, runId]);
+
+  async function save(section: 'answers' | 'feedback' | 'revision' | 'approve') {
     if (!canEdit || saving.current) return;
+    if (section === 'approve' && (blocked || review.approved || hasUnansweredQuestions(review))) return;
     saving.current = true;
     setPending(true);
     setFailure(undefined);
     try {
       const saved = await saveAgentStageReview(http, {
-        runId, resultId, previousReviewId: review.reviewId,
+        runId, resultId, previousReviewId: review.reviewId, approve: section === 'approve' || undefined,
         answers: section === 'answers' ? answers : review.questions.map((_, index) => review.answers[index] ?? ''),
         feedback: section === 'feedback' ? feedback : review.feedback ?? '',
       });
@@ -54,6 +64,10 @@ export function AgentStageReview({ runId, resultId, review, canEdit, onSaved, on
   }
 
   return <div className="grid min-w-0 gap-3">
+    {approvalSlot && canEdit && !review.approved && createPortal(
+      <Button disabled={blocked || hasUnansweredQuestions(review)} onClick={() => void save('approve')}>
+        {t('Agent.StageReview.Approve')}
+      </Button>, approvalSlot)}
     <PageGroup title={t('Agent.StageReview.OpenQuestions')}>
       {review.questions.length ? <div className="grid min-w-0 gap-2">
         <DataTable label={t('Agent.StageReview.OpenQuestions')}

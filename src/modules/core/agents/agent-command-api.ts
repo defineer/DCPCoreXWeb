@@ -12,7 +12,7 @@ const runSchema = z.object({
   taskId: z.string().nullish(),
   agentTaskId: unsignedId.nullish(),
   stateRevision: unsignedId,
-  state: z.enum(['Accepted', 'DispatchPending', 'WorkerAccepted', 'Running', 'CancelPending',
+  state: z.enum(['Accepted', 'WaitingForExecutor', 'DispatchPending', 'WorkerAccepted', 'Running', 'CancelPending',
     'Canceled', 'Completed', 'Failed', 'Unknown']),
   acceptedAtUtc: z.string(),
   startedAtUtc: z.string().nullish(),
@@ -20,15 +20,20 @@ const runSchema = z.object({
   outcomeCode: z.string().nullish(),
 });
 const historySchema = z.object({
+  eventId: unsignedId.optional(),
   attemptId: unsignedId.nullish(),
   stateRevision: unsignedId,
   eventType: z.string(),
   occurredAtUtc: z.string(),
   reasonCode: z.string().nullish(),
 });
-const stageResultSchema = z.object({ runId: unsignedId, resultId: z.string(), predecessorRunId: unsignedId.nullish() });
+const stageResultSchema = z.object({
+  assignmentRevision: z.string().nullish(), integrationStarted: z.boolean().optional(),
+  runId: unsignedId, resultId: z.string(), predecessorRunId: unsignedId.nullish(), predecessorApprovalId: unsignedId.nullish(),
+});
 const stageReviewSchema = z.object({
   reviewId: unsignedId,
+  approved: z.boolean().optional(),
   sourceRunId: unsignedId.optional(),
   questions: z.array(z.object({ question: z.string(), blocking: z.boolean() })),
   answers: z.array(z.string().nullable()),
@@ -36,7 +41,16 @@ const stageReviewSchema = z.object({
 });
 export type AgentStageReviewView = z.infer<typeof stageReviewSchema>;
 
+const taskStageSchema = z.object({
+  agentDefinitionKey: z.enum(['AnalystAgent', 'ArchitectAgent', 'DeveloperAgent']),
+  latestRun: runSchema.nullish(),
+  latestResult: stageResultSchema.nullish(),
+  hasPendingRun: z.boolean().optional(),
+});
+
 const detailSchema = z.object({
+  previousDevelopmentRunId: unsignedId.nullish(), revertPreviousChanges: z.boolean().optional(), revertRevision: z.string().nullish(),
+  taskStages: z.array(taskStageSchema).optional(),
   run: runSchema,
   agentTaskId: unsignedId.nullish(),
   latestAnalysis: stageResultSchema.nullish(),
@@ -46,9 +60,14 @@ const detailSchema = z.object({
   instructions: z.string().nullish(),
   predecessorRunId: unsignedId.nullish(),
   predecessorResultId: z.string().nullish(),
+  predecessorApprovalId: unsignedId.nullish(),
+  outdated: z.boolean().optional(),
   revision: z.string().nullish(),
   answer: z.string().nullish(),
   history: z.array(historySchema),
+  historyCursor: z.string().regex(/^[0-9]{1,19}:[0-9]{1,19}$/).nullish(),
+  historyReset: z.boolean().optional(),
+  hasMoreEvents: z.boolean().optional(),
   documentVersions: z.array(documentVersionPin).nullish(),
   stageReview: stageReviewSchema.nullish(),
   appliedStageReview: stageReviewSchema.nullish(),
@@ -71,7 +90,7 @@ export type AgentRunHistory = z.infer<typeof historySchema>;
 
 export const maxAgentCommandLength = 8192;
 export const agentRunPageSize = 50;
-export const activeAgentStates = new Set<AgentRun['state']>(['Accepted', 'DispatchPending', 'WorkerAccepted', 'Running']);
+export const activeAgentStates = new Set<AgentRun['state']>(['Accepted', 'WaitingForExecutor', 'DispatchPending', 'WorkerAccepted', 'Running']);
 
 const endpoint = '/api/agent/';
 
@@ -86,11 +105,9 @@ export type AgentTask = z.infer<typeof agentTaskSchema>;
 
 const taskOverviewSchema = z.object({
   task: agentTaskSchema,
-  stages: z.array(z.object({
-    agentDefinitionKey: z.enum(['AnalystAgent', 'ArchitectAgent', 'DeveloperAgent']),
-    latestRun: runSchema.nullish(),
-    latestResult: stageResultSchema.nullish(),
-  })),
+  stages: z.array(taskStageSchema),
+  history: z.array(runSchema).optional(),
+  hasOlderRuns: z.boolean().optional(),
 });
 
 export const agentTaskPageSize = 25;
@@ -102,8 +119,10 @@ export function searchAgentTasks(http: HttpClientManager, search: string, before
     z.array(agentTaskSchema), { signal });
 }
 
-export function getAgentTaskOverview(http: HttpClientManager, agentTaskId: string, signal: AbortSignal) {
-  return http.json(withQuery(endpoint + 'getagenttaskoverview', { agentTaskId }), taskOverviewSchema, { signal });
+export function getAgentTaskOverview(http: HttpClientManager, agentTaskId: string, signal: AbortSignal, beforeRunId?: string) {
+  return http.json(withQuery(endpoint + 'getagenttaskoverview', {
+    agentTaskId, ...(beforeRunId ? { beforeRunId } : {}),
+  }), taskOverviewSchema, { signal });
 }
 
 export type AgentTaskDraft = Pick<z.infer<typeof agentTaskSchema>, 'originalRequest' | 'productKeyName' | 'productVersion'>;
@@ -117,13 +136,17 @@ export function getAgentTask(http: HttpClientManager, agentTaskId: string, signa
 }
 
 export function saveAgentStageReview(http: HttpClientManager, body: {
-  runId: string; resultId: string; previousReviewId: string; answers: string[]; feedback: string;
+  runId: string; resultId: string; previousReviewId: string; answers: string[]; feedback: string; approve?: boolean;
 }) {
   return http.json(endpoint + 'saveagentstagereview', stageReviewSchema, { method: 'POST', body });
 }
 
 export type CodingContext = {
+  previousDevelopmentRunId?: string;
+  previousDevelopmentRevision?: string;
+  revertPreviousChanges?: boolean;
   revisionReviewId?: string;
+  predecessorApprovalId?: string;
   agentTaskId?: string;
   productKeyName: string;
   productVersion: string;
@@ -153,8 +176,52 @@ export function listAgentCommands(http: HttpClientManager, beforeRunId: string |
   return http.json(beforeRunId ? withQuery(path, { beforeRunId }) : path, z.array(runSchema), { signal });
 }
 
-export function getAgentCommand(http: HttpClientManager, runId: string, signal: AbortSignal) {
-  return http.json(withQuery(endpoint + 'getagentcommand', { runId }), detailSchema, { signal });
+export function getAgentCommand(http: HttpClientManager, runId: string, signal: AbortSignal, historyCursor?: string) {
+  return http.json(withQuery(endpoint + 'getagentcommand', {
+    runId, ...(historyCursor ? { historyCursor } : {}),
+  }), detailSchema, { signal });
+}
+
+// Each detail page owns its checkpoint. Publish only complete reads, never a partially recovered page.
+export function createRunHistoryLoader(http: HttpClientManager, runId: string) {
+  let checkpoint: string | undefined;
+  let saved = new Map<string, AgentRunHistory>();
+  return async (signal: AbortSignal) => {
+    let cursor = checkpoint;
+    const events = new Map(saved);
+    const pages = new Set<string>();
+    for (;;) {
+      const detail = await getAgentCommand(http, runId, signal, cursor);
+      signal.throwIfAborted();
+      if (detail.run.runId !== runId) throw new Error('Unexpected run identity');
+      if (!detail.historyCursor) {
+        checkpoint = undefined;
+        saved.clear();
+        return detail;
+      }
+      // Initial responses contain only the newest page. Recover older action starts before saving the cursor.
+      if (cursor === undefined && detail.run.commandType === 'CodingCommand' &&
+        BigInt(detail.historyCursor.split(':')[1]) > BigInt(detail.history.length)) {
+        cursor = '0:0';
+        continue;
+      }
+      if (detail.historyReset) events.clear();
+      for (const event of detail.history) {
+        if (!event.eventId) throw new Error('Missing run event identity');
+        events.set(event.eventId, event);
+      }
+      if (!detail.hasMoreEvents) {
+        saved = events;
+        checkpoint = detail.historyCursor;
+        const history = [...events.values()].sort((left, right) =>
+          BigInt(left.eventId!) > BigInt(right.eventId!) ? -1 : BigInt(left.eventId!) < BigInt(right.eventId!) ? 1 : 0);
+        return { ...detail, history };
+      }
+      if (pages.has(detail.historyCursor) || cursor === detail.historyCursor) throw new Error('Run history did not advance');
+      cursor = detail.historyCursor;
+      pages.add(cursor);
+    }
+  };
 }
 
 export function getCodingChanges(http: HttpClientManager, runId: string, signal: AbortSignal) {

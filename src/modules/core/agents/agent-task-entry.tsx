@@ -72,8 +72,12 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
   const inheritedPins = revisionSource ? revisionSource.documentVersions ?? []
     : planning ? analysis?.documentVersions ?? [] : previousPins;
   const pins = selectedVersions ?? inheritedPins;
+  const analysisPending = planning && analysis?.taskStages?.some(stage =>
+    stage.agentDefinitionKey === 'AnalystAgent' && stage.hasPendingRun);
   const validAnalysis = analysis?.agentTaskId === taskId && analysis.resultId === analysisResultId &&
-    analysis.run.state === 'Completed' && !hasUnansweredQuestions(analysis.stageReview) && analysis.run.agentDefinitionKey === 'AnalystAgent' && !!analysis.run.taskId;
+    analysis.run.state === 'Completed' && analysis.latestAnalysis?.runId === analysisRunId &&
+    analysis.latestAnalysis?.resultId === analysisResultId &&
+    analysis.stageReview?.approved === true && !hasUnansweredQuestions(analysis.stageReview) && analysis.run.agentDefinitionKey === 'AnalystAgent' && !!analysis.run.taskId;
   const load = useCallback((signal: AbortSignal) => validTaskId
     ? getAgentTask(http, taskId, signal)
     : Promise.resolve(undefined), [http, taskId, validTaskId]);
@@ -100,7 +104,7 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
   }
 
   async function startStage() {
-    if (!task || !canSubmit || started || saving.current || !validRevision || (planning && !validAnalysis)) return;
+    if (!task || !canSubmit || started || saving.current || analysisPending || !validRevision || (planning && !validAnalysis)) return;
     saving.current = true;
     setPending(true);
     setFailure(undefined);
@@ -113,6 +117,7 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
         context: {
           agentTaskId: task.agentTaskId, productKeyName: task.productKeyName, productVersion: task.productVersion,
           taskId: planning ? analysis?.run.taskId ?? '' : '',
+          predecessorApprovalId: planning ? analysis?.stageReview?.reviewId : undefined,
           predecessorRunId: planning ? analysisRunId ?? undefined : undefined,
           predecessorResultId: planning ? analysisResultId ?? undefined : undefined,
           documentVersions: selectedVersions ?? (revisionReviewId || (!planning && pins.length) ? pins : undefined),
@@ -161,6 +166,10 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
         {planning && analysisResult.state === 'loading' && <StatusPanel kind="loading" />}
         {planning && analysisResult.state === 'error' && <StatusPanel kind="error" error={analysisResult.error} />}
         {planning && analysisResult.state === 'ready' && !validAnalysis && <StatusPanel kind="missing" />}
+        {analysisPending && <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+          {t('Agent.Task.WaitForStage', { stage: t('Agent.Task.Stage.Analysis') })}
+          <Button onClick={analysisResult.refresh}>{t('Refresh', undefined, 'Core')}</Button>
+        </div>}
         {planning && validAnalysis && <PageGroup title={t('Agent.Task.Stage.Architecture')}>
           <DefinitionList items={[
             [t('Agent.Command.Predecessor'), analysisRunId],
@@ -172,7 +181,7 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
           <div className="max-h-80 overflow-auto whitespace-pre-wrap break-words">{analysis?.answer}</div>
         </PageGroup>}
         {failure != null && <StatusPanel kind="error" error={failure} />}
-        <Button type="button" variant="primary" disabled={!canSubmit || pending || started || !validRevision ||
+        <Button type="button" variant="primary" disabled={!canSubmit || pending || started || !!analysisPending || !validRevision ||
           (planning && !validAnalysis) || (!!previousAnalysisRunId && !previous)}
           onClick={() => void startStage()}>
           {revisionReviewId ? t('Agent.StageReview.SubmitRevision') : updating ? t('Agent.Task.UpdateAction', { action: actionLabel }) : actionLabel}

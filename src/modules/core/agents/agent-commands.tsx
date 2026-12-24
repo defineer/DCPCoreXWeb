@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useSession } from '@/app/session';
 import { useWorkspace } from '@/app/workspace';
 import { formIsDirty } from '@/shared/forms';
 import { useGlobalization } from '@/shared/globalization';
-import { withQuery } from '@/shared/http';
+import { ApiFailure, withQuery } from '@/shared/http';
+import type { LiveStatus } from '@/shared/live-updates';
 import { useResource } from '@/shared/resource';
 import { DataTable, type Column } from '@/shared/ui/data-table';
 import { useDialogManager } from '@/shared/ui/dialog-manager';
@@ -12,9 +13,10 @@ import { DefinitionList, Page, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, SelectField, TextAreaField, WorkspaceIcon } from '@/shared/ui/primitives';
 import { Toolbar } from '@/shared/ui/toolbar';
 import { toast } from '@/shared/ui/toasts';
-import { activeAgentStates, agentRunPageSize, getAgentCommand, listAgentCommands, maxAgentCommandLength,
+import { activeAgentStates, agentRunPageSize, createRunHistoryLoader, listAgentCommands, maxAgentCommandLength,
   stopAgentCommand, submitAgentCommand, type AgentCommandDetail, type AgentRun, type AgentRunHistory, type CommandDraft } from './agent-command-api';
 import { agentActions, agentPages } from './agent-permissions';
+import { CodexActivity, progressLabel } from './codex-activity';
 import { AgentTaskEntry } from './agent-task-entry';
 import { AgentTaskOverview } from './agent-task-overview';
 import { AgentTaskPicker } from './agent-task-picker';
@@ -142,6 +144,8 @@ export function AgentCommand() {
       <Toolbar operation="AgentCommand" actions={[
         { key: 'new-task', label: t('Agent.Task.New'), icon: <WorkspaceIcon name="add" />,
           allowed: canCreateTask, run: () => setTaskParams({ agentTaskId: '' }) },
+        { key: 'task-overview', label: t('Agent.Task.Overview'), icon: <WorkspaceIcon name="view" />,
+          allowed: !!taskId && !taskOverview, run: () => { if (taskId) setTaskParams({ agentTaskId: taskId, overview: '1' }); } },
         { key: 'select-task', label: t('Agent.Task.Select'), icon: <WorkspaceIcon name="search" />,
           enabled: !pending, run: () => setTaskPickerOpen(true) },
         { key: 'executions', label: t('Agent.Execution.Title'), icon: <WorkspaceIcon name="search" />,
@@ -257,7 +261,7 @@ export function AgentExecutionList() {
 }
 
 export function AgentExecutionDetail() {
-  const { http } = useSession();
+  const { http, live } = useSession();
   const { canAction, canPage } = useWorkspace();
   const { t, date } = useGlobalization();
   const navigate = useNavigate();
@@ -265,8 +269,8 @@ export function AgentExecutionDetail() {
   const [query] = useSearchParams();
   const id = query.get('runId') ?? '';
   const validId = /^[1-9][0-9]{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n;
-  const load = useCallback((signal: AbortSignal) => allowed && validId ? getAgentCommand(http, id, signal) : Promise.resolve(undefined),
-    [allowed, validId, http, id]);
+  const load = useMemo(() => allowed && validId ? createRunHistoryLoader(http, id)
+    : async () => undefined, [allowed, validId, http, id]);
   const result = useResource(load);
   const source = result.state === 'ready' ? result.data : result.state === 'loading' ? result.previousData : undefined;
   const data = source?.run.runId === id ? source : undefined;
@@ -276,15 +280,54 @@ export function AgentExecutionDetail() {
   const stopInProgress = useRef(false);
   const canStop = run != null && activeAgentStates.has(run.state) &&
     canAction(agentPages.detail, agentActions.stop) && !stopping;
-  const polling = !!run && (activeAgentStates.has(run.state) || run.state === 'CancelPending');
+  const inProgress = !!run && (activeAgentStates.has(run.state) || run.state === 'CancelPending');
   const refresh = result.refresh;
+
+  const [subscription, setSubscription] = useState<{ id: string; status: LiveStatus }>();
+  const status = subscription?.id === id ? subscription.status : 'Connecting';
+  const [pendingHint, setPendingHint] = useState<string>();
+  const readAttempts = useRef(0);
+  const readError = result.state === 'error' ? result.error : undefined;
+  const denied = readError instanceof ApiFailure && [401, 403, 404].includes(readError.status);
+  useEffect(() => {
+    readAttempts.current = 0;
+  }, [id, live]);
+  useEffect(() => {
+    if (result.state === 'ready') readAttempts.current = 0;
+    if (result.state !== 'error' || denied || !allowed || !validId) return;
+    const delay = [1000, 3000, 10000][readAttempts.current];
+    if (delay === undefined) return;
+    const timer = window.setTimeout(() => {
+      readAttempts.current++;
+      refresh();
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [result.state, denied, allowed, validId, id, refresh]);
+
+  useEffect(() => {
+    if (!allowed || !validId || !live || denied) return;
+    return live.subscribe({ method: 'WatchRun', id }, (status, reload) => {
+      setSubscription({ id, status });
+      if (reload) setPendingHint(id);
+    });
+  }, [allowed, validId, id, live, denied]);
+
+  // Coalesce bursts without aborting an in-flight catch-up or discarding its last cursor.
+  useEffect(() => {
+    if (pendingHint !== id || denied || result.state === 'loading' || !allowed || !validId) return;
+    const timer = window.setTimeout(() => {
+      setPendingHint(undefined);
+      refresh();
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [pendingHint, id, denied, result.state, allowed, validId, refresh]);
 
   const refreshTask = !!data?.agentTaskId;
   useEffect(() => {
-    if (!polling && !refreshTask) return;
-    const tick = window.setInterval(refresh, polling ? 5000 : 15000);
-    return () => window.clearInterval(tick);
-  }, [polling, refresh, refreshTask]);
+    if (result.state !== 'ready' || status === 'Connected' || (!inProgress && !refreshTask)) return;
+    const tick = window.setTimeout(refresh, inProgress ? 5000 : 15000);
+    return () => window.clearTimeout(tick);
+  }, [result.state, status, inProgress, refresh, refreshTask]);
 
   async function stop() {
     if (!run || !canStop || stopInProgress.current) return;
@@ -304,11 +347,35 @@ export function AgentExecutionDetail() {
   }
 
   const label = useCommandLabels();
+  function reasonLabel(reason?: string | null) {
+    return reason && ['ExecutorCapacityUnavailable', 'DefaultExecutorInvalid', 'ExecutorAvailable',
+      'ExecutorReplacedBeforeStart', 'AssignmentQueueExpired', 'AssignmentExpiredBeforeStart',
+      'RejectedBeforeStart', 'AdmissionExpired'].includes(reason) ? t('Agent.Reason.' + reason) : reason ?? '—';
+  }
+  function eventLabel(item: AgentRunHistory) {
+    const event = item.eventType;
+    if (item.reasonCode === 'RejectedBeforeStart') return t('Agent.Reason.RejectedBeforeStart');
+    if (event === 'ExecutionSettled') {
+      if (item.reasonCode === 'ExecutionUnconfirmed') return t('Agent.Event.SettledUnconfirmed');
+      if (item.reasonCode === 'CanceledBeforeStart') return t('Agent.Execution.State.Canceled');
+    }
+    if (event === 'CodingProgress' && item.reasonCode &&
+      ['ContinuingPreviousWork', 'RevertingPreviousChanges', 'NothingToRevert'].includes(item.reasonCode))
+      return t('Agent.Event.' + item.reasonCode);
+    if (event === 'PreviousChangesReverted') return t('Agent.Event.PreviousChangesReverted');
+    if (['WaitingForExecutor', 'Running', 'CancelPending', 'Canceled', 'Failed', 'Completed', 'Unknown'].includes(event))
+      return t('Agent.Execution.State.' + event);
+    return ['Accepted', 'ReturnedToTaskQueue', 'DispatchPending', 'WorkerAccepted', 'FinalizingResult', 'ResultAcknowledged',
+      'RevisionSubmitted', 'ResultApproved', 'ApprovalInvalidated', 'DownstreamResultOutdated',
+      'CanceledBeforeDispatch', 'CodingProgress', 'QueueReceived', 'QueuePublicationPending'].includes(event)
+      ? t('Agent.Event.' + event) : event;
+  }
   const columns: Column<AgentRunHistory>[] = [
-    { key: 'event', title: t('Agent.Execution.Event'), render: item => item.eventType },
+    { key: 'event', title: t('Agent.Execution.Event'), render: eventLabel },
     { key: 'time', title: t('Agent.Execution.Time'), render: item => date(item.occurredAtUtc) },
     { key: 'revision', title: t('Agent.Execution.Revision'), render: item => item.stateRevision },
-    { key: 'reason', title: t('Agent.Execution.Reason'), render: item => item.reasonCode ?? '—' },
+    { key: 'reason', title: t('Agent.Execution.Reason'), render: item =>
+      item.eventType === 'CodingProgress' ? progressLabel(item.reasonCode, t) : reasonLabel(item.reasonCode) },
   ];
   const linkedTaskId = data?.agentTaskId && agentStageIndex(run?.agentDefinitionKey) >= 0 ? data.agentTaskId : null;
 
@@ -321,7 +388,7 @@ export function AgentExecutionDetail() {
         [t('Agent.Command.Type'), label(item.commandType)],
         [t('Agent.Command.Agent'), label(item.agentDefinitionKey)],
         [t('Agent.Command.Duration'), duration(item)],
-        [t('Agent.Execution.Reason'), item.outcomeCode ?? '—'],
+        [t('Agent.Execution.Reason'), reasonLabel(item.outcomeCode)],
         [t('Agent.Execution.Accepted'), date(item.acceptedAtUtc)],
         [t('Agent.Execution.Started'), date(item.startedAtUtc)],
         [t('Agent.Execution.Completed'), date(item.completedAtUtc)],
@@ -347,7 +414,7 @@ export function AgentExecutionDetail() {
   function runHistory(detail: AgentCommandDetail) {
     return <PageGroup title={t('Agent.Execution.History')}>
       <DataTable label={t('Agent.Execution.History')} rows={detail.history} columns={columns}
-        rowId={event => [event.stateRevision, event.eventType, event.occurredAtUtc].join('/')} resizable />
+        rowId={event => event.eventId ?? [event.stateRevision, event.eventType, event.occurredAtUtc].join('/')} resizable />
     </PageGroup>;
   }
 
@@ -366,11 +433,16 @@ export function AgentExecutionDetail() {
         { key: 'close', label: t('Close', undefined, 'Core'), icon: <WorkspaceIcon name="back" />,
           enabled: !stopping, run: () => navigate('/index') },
       ]} />
+      {validId && <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span role="status">{t('Agent.Live.' + (result.state === 'error' ? 'Disconnected' : status))}</span>
+        {(status === 'Disconnected' || result.state === 'error') &&
+          <Button onClick={() => { readAttempts.current = 0; live?.reconnect(); refresh(); }}>{t('Agent.Live.Reconnect')}</Button>}
+      </div>}
       {!validId ? <StatusPanel kind="empty" />
         : result.state === 'error' ? <StatusPanel kind="error" error={result.error} retry={refresh} />
         : !data || !run ? <StatusPanel kind="loading" /> : <>
           {linkedTaskId ? <>
-            <AgentTaskStages key={run.runId} current={data} taskId={linkedTaskId} currentActions={stopAction}
+            <AgentTaskStages key={run.runId} current={data} taskId={linkedTaskId} currentActions={stopAction} refresh={refresh}
               canStartStage={canPage(agentPages.command) && canAction(agentPages.command, agentActions.submit)}
               renderDetails={detail => <div className="grid gap-3">
                 {runMetadata(detail)}
@@ -384,14 +456,16 @@ export function AgentExecutionDetail() {
             {failure != null && <StatusPanel kind="error" error={failure} />}
           </PageGroup>}
           {run.state === 'Completed' && run.commandType === 'CodingCommand' && run.agentDefinitionKey === 'DeveloperAgent' &&
-            <CodingChanges key={run.runId} run={run} refresh={refresh} />}
+            <CodingChanges key={run.runId} run={run} refresh={refresh}
+              outdated={data.outdated || data.taskStages?.some(stage => stage.hasPendingRun)} />}
           {!linkedTaskId && <>
+            <CodexActivity detail={data} />
             {runInstructions(data)}
             <PageGroup title={t('Agent.Execution.Answer')}>
               {data.answer ? <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-3 text-sm">
                 {data.answer}
               </div> : <p className="text-sm text-muted-foreground">
-                {t(polling ? 'Agent.Execution.NoAnswer' : 'Agent.Execution.AnswerUnavailable')}
+                {t(inProgress ? 'Agent.Execution.NoAnswer' : 'Agent.Execution.AnswerUnavailable')}
               </p>}
             </PageGroup>
             {runHistory(data)}

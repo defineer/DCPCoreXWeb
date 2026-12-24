@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { z } from 'zod';
 import { commandWithData, logoutView, sessionView, type SessionView } from '@/shared/contracts';
 import { ApiFailure, confirmCommand, HttpClientManager } from '@/shared/http';
+import { LiveUpdates } from '@/shared/live-updates';
 import { logManager } from '@/shared/log';
 
 type SessionState = { stage: 'loading' | 'anonymous' } | { stage: 'error'; error: unknown } |
@@ -10,6 +11,7 @@ type SessionState = { stage: 'loading' | 'anonymous' } | { stage: 'error'; error
 interface SessionContextValue {
   state: SessionState;
   http: HttpClientManager;
+  live?: LiveUpdates;
   restore: () => Promise<void>;
   login: (credentials: { userName: string; password: string; otpCode?: string }) => Promise<SessionView>;
   logout: () => Promise<boolean>;
@@ -43,6 +45,9 @@ export function sessionDeadline(session: Pick<SessionView, 'expireAtUtc' | 'idle
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ stage: 'loading' });
+  const csrf = state.stage === 'authenticated' ? state.session.csrfToken : undefined;
+  const live = useMemo(() => csrf ? new LiveUpdates(csrf) : undefined, [csrf]);
+  useEffect(() => () => live?.stop(), [live]);
   const current = useRef<SessionView | undefined>(undefined);
   const revision = useRef(0);
   const logoutTask = useRef<Promise<boolean> | null>(null);
@@ -158,7 +163,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     publish({ ...session, language: preferences.language ?? session.language,
       timeZone: preferences.timeZone ?? session.timeZone, displayName: preferences.displayName ?? session.displayName });
   };
-  return <SessionContext.Provider value={{ state, http, restore, login, logout, refreshSession, applyPresentation }}>{children}</SessionContext.Provider>;
+  return <SessionContext.Provider value={{ state, http, live, restore, login, logout, refreshSession, applyPresentation }}>{children}</SessionContext.Provider>;
 }
 
 export function useSession() {

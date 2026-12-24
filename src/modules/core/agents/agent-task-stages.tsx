@@ -6,10 +6,11 @@ import type { DocumentVersionPin } from '@/shared/document-operations';
 import { withQuery } from '@/shared/http';
 import { useResource } from '@/shared/resource';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
-import { Button, Modal } from '@/shared/ui/primitives';
+import { Button, CheckField, Modal } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
-import { activeAgentStates, getAgentCommand, submitAgentCommand, type AgentCommandDetail, type AgentStageReviewView } from './agent-command-api';
+import { activeAgentStates, createRunHistoryLoader, submitAgentCommand, type AgentCommandDetail, type AgentStageReviewView } from './agent-command-api';
 
+import { CodexActivity } from './codex-activity';
 import { AgentStageAttachments } from './agent-stage-attachments';
 import { AgentStageReview, hasUnansweredQuestions } from './agent-stage-review';
 
@@ -23,11 +24,12 @@ export function agentStageIndex(role: string | null | undefined) {
   return stages.findIndex(stage => stage.role === role);
 }
 
-export function AgentTaskStages({ current, taskId, canStartStage, currentActions, renderDetails }: {
+export function AgentTaskStages({ current, taskId, canStartStage, currentActions, refresh, renderDetails }: {
   current: AgentCommandDetail;
   taskId: string;
   canStartStage: boolean;
   currentActions: ReactNode;
+  refresh: () => void;
   renderDetails: (detail: AgentCommandDetail) => ReactNode;
 }) {
   const { http } = useSession();
@@ -36,7 +38,13 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   const id = useId();
   const currentStage = agentStageIndex(current.run.agentDefinitionKey);
   const [selected, setSelected] = useState(currentStage);
+  const [approvalSlot, setApprovalSlot] = useState<HTMLSpanElement | null>(null);
+  const [blockedRuns, setBlockedRuns] = useState<Record<string, boolean>>({});
+  const onBlocked = useCallback((runId: string, blocked: boolean) => {
+    setBlockedRuns(previous => !!previous[runId] === blocked ? previous : { ...previous, [runId]: blocked });
+  }, []);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [revertPreviousChanges, setRevertPreviousChanges] = useState(false);
   const [generateDraft, setGenerateDraft] = useState<AgentCommandDetail>();
   const [generateReviewId, setGenerateReviewId] = useState<string>();
   const [generatePins, setGeneratePins] = useState<readonly DocumentVersionPin[]>([]);
@@ -46,15 +54,18 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   const [generationFailure, setGenerationFailure] = useState<unknown>();
   const submission = useRef<{ identity: string; key: string } | undefined>(undefined);
   const sending = useRef(false);
+  // A catch-up can include changes to earlier reviews while their editor is open.
+  const sourceSnapshot = selected < currentStage ? current : undefined;
   const { predecessorRunId, predecessorResultId } = current;
   const load = useCallback(async (signal: AbortSignal) => {
     const earlier: AgentCommandDetail[] = [];
-    let runId = predecessorRunId;
+    let runId = sourceSnapshot?.predecessorRunId ?? predecessorRunId;
     let resultId = predecessorResultId;
-    for (let index = currentStage - 1; index >= 0 && runId && resultId; index--) {
-      const source = await getAgentCommand(http, runId, signal);
+    for (let index = currentStage - 1; index >= 0; index--) {
+      if (!runId || !resultId) return { results: earlier, invalidAt: index };
+      const source = await createRunHistoryLoader(http, runId)(signal);
       if (source.agentTaskId !== taskId || source.run.runId !== runId ||
-        source.resultId !== resultId || source.run.agentDefinitionKey !== stages[index].role) {
+        source.run.state !== 'Completed' || source.resultId !== resultId || source.run.agentDefinitionKey !== stages[index].role) {
         return { results: earlier, invalidAt: index };
       }
       earlier[index] = source;
@@ -62,10 +73,11 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
       resultId = source.predecessorResultId;
     }
     return { results: earlier, invalidAt: null };
-  }, [currentStage, http, predecessorResultId, predecessorRunId, taskId]);
+  }, [currentStage, http, predecessorResultId, predecessorRunId, sourceSnapshot, taskId]);
   const earlier = useResource(load);
   const stageDetail = (index: number) => index === currentStage ? current :
-    earlier.state === 'ready' ? earlier.data.results[index] : undefined;
+    earlier.state === 'ready' ? earlier.data.results[index] :
+    earlier.state === 'loading' ? earlier.previousData?.results[index] : undefined;
   const detail = stageDetail(selected);
   const reviewFor = (item?: AgentCommandDetail) => {
     if (!item) return undefined;
@@ -79,46 +91,58 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   const development = stageDetail(2);
   const latestAnalysis = current.latestAnalysis;
   const latestArchitecture = current.latestArchitecture;
-  const planOutdated = !!plan && !!latestAnalysis &&
-    (plan.predecessorRunId !== latestAnalysis.runId || plan.predecessorResultId !== latestAnalysis.resultId);
-  const developmentOutdated = !!development && (planOutdated || (!!latestArchitecture &&
+  const approved = (item?: AgentCommandDetail) => !!item && !blockedRuns[item.run.runId] &&
+    !!reviewFor(item)?.approved && !hasUnansweredQuestions(reviewFor(item));
+  const planOutdated = !!plan && (!!plan.outdated || (!!analysis &&
+    plan.predecessorApprovalId !== reviewFor(analysis)?.reviewId) || !!latestAnalysis &&
+    (plan.predecessorRunId !== latestAnalysis.runId || plan.predecessorResultId !== latestAnalysis.resultId));
+  const developmentOutdated = !!development && (!!development.outdated || planOutdated ||
+    (!!plan && development.predecessorApprovalId !== reviewFor(plan)?.reviewId) || (!!latestArchitecture &&
     (development.predecessorRunId !== latestArchitecture.runId ||
       development.predecessorResultId !== latestArchitecture.resultId)));
   const outdated = [false, planOutdated, developmentOutdated];
-  const planSource = latestAnalysis ?? (analysis?.run.state === 'Completed' && analysis.resultId
-    ? { runId: analysis.run.runId, resultId: analysis.resultId } : undefined);
-  const otherAnalysisRunId = planSource?.runId !== analysis?.run.runId &&
-    (currentStage === 0 || earlier.state === 'ready') ? planSource?.runId : undefined;
-  const loadOtherAnalysis = useCallback((signal: AbortSignal) => otherAnalysisRunId
-    ? getAgentCommand(http, otherAnalysisRunId, signal)
-    : Promise.resolve(undefined), [http, otherAnalysisRunId]);
-  const otherAnalysis = useResource(loadOtherAnalysis);
-  const designSource = analysis?.run.runId === planSource?.runId ? analysis :
-    otherAnalysis.state === 'ready' ? otherAnalysis.data : undefined;
-  const designSourceReady = !!designSource && designSource.agentTaskId === taskId &&
-    designSource.run.runId === planSource?.runId && designSource.resultId === planSource?.resultId &&
-    designSource.run.state === 'Completed' && designSource.run.agentDefinitionKey === stages[0].role;
-  const designBlocked = designSourceReady && hasUnansweredQuestions(reviewFor(designSource));
+  const planSource = latestAnalysis;
+  const summaries = stages.map(stage => current.taskStages?.find(item => item.agentDefinitionKey === stage.role));
+  const attempt = summaries[selected]?.latestRun;
+  const pendingStage = summaries.findIndex((stage, index) => index < selected && stage?.hasPendingRun);
+  const analysisPending = !!summaries[0]?.hasPendingRun;
+  const planPending = !!summaries[1]?.hasPendingRun;
+  const designSourceReady = !!analysis && analysis.agentTaskId === taskId &&
+    analysis.run.runId === latestAnalysis?.runId && analysis.resultId === latestAnalysis?.resultId &&
+    analysis.run.state === 'Completed' && analysis.run.agentDefinitionKey === stages[0].role;
   const planUpdate = !!latestArchitecture || (plan?.run.state === 'Completed' && !!plan.resultId);
-  const stageRunning = !!detail && (activeAgentStates.has(detail.run.state) || detail.run.state === 'CancelPending');
+  const stageRunning = summaries[selected]?.hasPendingRun || (!!detail &&
+    (activeAgentStates.has(detail.run.state) || detail.run.state === 'CancelPending' || detail.run.state === 'Unknown'));
   const showAnalysisAction = canStartStage && !stageRunning && selected === 0;
-  const showDesignAction = canStartStage && !stageRunning && selected === 1 && !!planSource;
-  const canDesign = designSourceReady && !designBlocked;
+  const showDesignAction = canStartStage && !stageRunning && selected === 1;
+  const canDesign = designSourceReady && approved(analysis) && !analysisPending;
   const analysisLabel = t('Agent.Task.StartAnalysis');
   const designLabel = t('Agent.Task.DesignSolution');
-  const generateBlocked = hasUnansweredQuestions(reviewFor(plan));
+  const generateBlocked = analysisPending || planPending || !approved(plan) || !approved(analysis);
   const canPrepareGenerate = canStartStage && !planOutdated &&
     !!latestAnalysis && !!latestArchitecture &&
     plan?.run.state === 'Completed' && plan.run.runId === latestArchitecture.runId &&
     plan.resultId === latestArchitecture.resultId && !!plan.revision && !!plan.answer &&
     !!plan.run.taskId && !!plan.run.productKeyName && !!plan.run.productVersion;
-  const canGenerate = canPrepareGenerate && !generateBlocked;
-  const planAlreadyImplemented = !!plan && current.latestDevelopment?.predecessorRunId === plan.run.runId;
-  const revisionIsCurrent = generateReviewId ? development && reviewFor(development)?.reviewId === generateReviewId &&
-    (!current.latestDevelopment || current.latestDevelopment.runId === development.run.runId) : !planAlreadyImplemented;
-  const draftIsCurrent = canGenerate && generateDraft?.run.runId === plan.run.runId &&
+  const previous = current.latestDevelopment;
+  const priorBlocked = !!previous && (!previous.assignmentRevision || previous.integrationStarted);
+  const canGenerate = canPrepareGenerate && !generateBlocked && !priorBlocked && !summaries[2]?.hasPendingRun;
+  const showGenerateAction = canStartStage && selected === 2 && !stageRunning;
+  const revisionIsCurrent = generateReviewId ? !developmentOutdated && development && reviewFor(development)?.reviewId === generateReviewId &&
+    (!current.latestDevelopment || current.latestDevelopment.runId === development.run.runId) : true;
+  const latestResults = [latestAnalysis, latestArchitecture, current.latestDevelopment];
+  const latest = latestResults[selected];
+  const canApprove = canStartStage && detail?.run.state === 'Completed' && !outdated[selected] &&
+    detail.run.runId === latest?.runId && detail.resultId === latest?.resultId &&
+    (selected === 0 || (selected === 1 ? canDesign : canGenerate));
+  const draftIsCurrent = canGenerate && !summaries[2]?.hasPendingRun && generateDraft?.stageReview?.reviewId === reviewFor(plan)?.reviewId &&
+    generateDraft?.run.runId === plan.run.runId &&
+    generateDraft.latestDevelopment?.runId === previous?.runId &&
+    generateDraft.latestDevelopment?.assignmentRevision === previous?.assignmentRevision &&
     generateDraft.resultId === plan.resultId && generateDraft.revision === plan.revision && !!revisionIsCurrent;
   const invalidLink = earlier.state === 'ready' && earlier.data.invalidAt !== null && selected <= earlier.data.invalidAt;
+  const priorResult = selected > 0 ? summaries[selected - 1]?.latestResult : undefined;
+  const needsSource = priorResult && priorResult.runId !== stageDetail(selected - 1)?.run.runId;
   const stageLabel = (index: number) => t('Agent.Task.Stage.' + stages[index].key);
 
   function selectWithKeyboard(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -155,7 +179,8 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
     setGenerateReviewId(undefined);
     setGeneratePins(plan.documentVersions ?? []);
     setGeneratePinsChanged(false);
-    setGenerateDraft(plan);
+    setRevertPreviousChanges(false);
+    setGenerateDraft({ ...plan, stageReview: reviewFor(plan), latestDevelopment: previous });
   }
 
   function revise(snapshot: AgentStageReviewView) {
@@ -184,7 +209,9 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
     setSubmitting(true);
     setGenerationFailure(undefined);
     const resultId = generateDraft.resultId;
-    const identity = JSON.stringify([resultId, generateReviewId, generatePinsChanged ? generatePins : null]);
+    const prior = generateDraft.latestDevelopment;
+    const identity = JSON.stringify([prior?.runId, prior?.assignmentRevision, revertPreviousChanges,
+      resultId, generateDraft.stageReview?.reviewId, generateReviewId, generatePinsChanged ? generatePins : null]);
     const key = submission.current?.identity === identity ? submission.current.key : crypto.randomUUID();
     submission.current = { identity, key };
     try {
@@ -193,8 +220,12 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
         context: {
           agentTaskId: taskId, productKeyName: source.productKeyName, productVersion: source.productVersion,
           taskId: source.taskId, predecessorRunId: source.runId, predecessorResultId: resultId,
+          predecessorApprovalId: generateDraft.stageReview?.reviewId,
           revision: generateDraft.revision,
           revisionReviewId: generateReviewId,
+          previousDevelopmentRunId: prior?.runId,
+          previousDevelopmentRevision: prior?.assignmentRevision ?? undefined,
+          revertPreviousChanges: prior ? revertPreviousChanges : undefined,
           documentVersions: generatePinsChanged ? [...generatePins] : undefined,
         },
       });
@@ -235,6 +266,10 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
               <div className="flex gap-1.5"><dt className="font-bold">{t('Status', undefined, 'Core')}</dt>
                 <dd>{t('Agent.Execution.State.' + detail.run.state)}</dd>
               </div>
+              {review && <div className="flex gap-1.5">
+                <dt className="font-bold">{t('Agent.Changes.Approval')}</dt>
+                <dd>{t(review.approved ? 'Agent.StageReview.Approved' : 'Agent.StageReview.Unapproved')}</dd>
+              </div>}
             </>}
           </dl>
         </div>
@@ -243,20 +278,41 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
             {planSource ? t('Agent.Task.UpdateAction', { action: analysisLabel }) : analysisLabel}
           </Button>}
           {showDesignAction && <Button variant="primary" disabled={!canDesign} onClick={openPlan}>
-            {planUpdate ? t('Agent.Task.UpdateAction', { action: designLabel }) : designLabel}
+            {designLabel}
           </Button>}
-          {selected === 2 && !stageRunning && canPrepareGenerate && !planAlreadyImplemented &&
-            <Button variant="primary" disabled={generateBlocked} onClick={openGenerate}>
+          {showGenerateAction &&
+            <Button variant="primary" disabled={!canGenerate} onClick={openGenerate}>
             {t('Agent.Task.Generate')}
           </Button>}
+          <span className="contents" ref={setApprovalSlot} />
           {detail && <Button onClick={() => setDetailsOpen(true)}>{t('Common.Details')}</Button>}
           {selected === currentStage && currentActions}
         </div>
       </header>
       <div className="grid gap-3 p-3">
-        {((showDesignAction && designBlocked) ||
-          (selected === 2 && !stageRunning && canPrepareGenerate && !planAlreadyImplemented && generateBlocked)) &&
+        {detail?.run.state === 'WaitingForExecutor' && detail.run.outcomeCode === 'DefaultExecutorInvalid' &&
+          <p role="status" className="break-words text-sm">{t('Agent.Reason.DefaultExecutorInvalid')}</p>}
+        {detail && <CodexActivity detail={detail} />}
+        {attempt && attempt.runId !== detail?.run.runId && <p className="break-words text-sm">
+          <Link className="text-primary underline" to={withQuery('/agentexecutiondetail', { runId: attempt.runId })}>
+            {t('Agent.Task.LatestAttempt')} #{attempt.runId}
+          </Link> · {t('Agent.Execution.State.' + attempt.state)}
+        </p>}
+        {latest && latest.runId !== detail?.run.runId && latest.runId !== attempt?.runId &&
+          <Link className="break-words text-sm text-primary underline" to={withQuery('/agentexecutiondetail', { runId: latest.runId })}>
+            {t('Agent.Task.LastResult', { runId: latest.runId })}
+          </Link>}
+        {pendingStage >= 0 ? <p role="status" className="text-sm">
+          {t('Agent.Task.WaitForStage', { stage: stageLabel(pendingStage) })}
+        </p> : selected === 2 && priorBlocked ? <p role="status" className="text-sm">{t('Agent.Task.PreviousBlocked')}</p>
+          : needsSource && priorResult ? <Link className="break-words text-sm text-primary underline"
+          to={withQuery('/agentexecutiondetail', { runId: priorResult.runId })}>
+          {t('Agent.Task.OpenSource', { stage: stageLabel(selected - 1), runId: priorResult.runId })}
+        </Link> : ((showDesignAction && !canDesign) || (showGenerateAction && !canGenerate && !planOutdated)) &&
           <p role="status" className="text-sm">{t('Agent.StageReview.StageBlocked', { stage: stageLabel(selected - 1) })}</p>}
+        {selected === 2 && detail?.revertRevision && <p className="break-all text-sm">
+          {t('Agent.Event.PreviousChangesReverted')} · {detail.revertRevision}
+        </p>}
         {outdated[selected] && <p role="status" className="rounded border border-current px-3 py-2 text-sm">
           <strong>{t('Agent.Task.Outdated')}</strong>{' '}
           {t(selected === 1 ? 'Agent.Task.OutdatedArchitecture' : 'Agent.Task.OutdatedDevelopment')}
@@ -277,12 +333,17 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
           const item = stageDetail(index);
           const stageReview = reviewFor(item);
           if (!item?.resultId || !stageReview) return null;
-          const canRevise = (index === 0 && item.run.runId === latestAnalysis?.runId) ||
-            (index === 1 && item.run.runId === latestArchitecture?.runId && canDesign) ||
-            (index === 2 && canGenerate && (!current.latestDevelopment || item.run.runId === current.latestDevelopment.runId));
+          const currentResult = !outdated[index] && item.run.runId === latestResults[index]?.runId &&
+            item.resultId === latestResults[index]?.resultId;
+          const canRevise = currentResult && !summaries[index]?.hasPendingRun &&
+            (index === 0 || (index === 1 ? canDesign : canGenerate));
           return <div key={item.run.runId + ':' + item.resultId} hidden={index !== selected}>
-            <AgentStageReview runId={item.run.runId} resultId={item.resultId} review={stageReview} canEdit={canStartStage}
-              onSaved={saved => setSavedReviews(previous => ({ ...previous, [item.run.runId]: saved }))}
+            <AgentStageReview runId={item.run.runId} resultId={item.resultId} review={stageReview} canEdit={canStartStage && currentResult}
+              onBlocked={onBlocked} approvalSlot={index === selected && canApprove ? approvalSlot : null}
+              onSaved={saved => {
+                setSavedReviews(previous => ({ ...previous, [item.run.runId]: saved }));
+                if (index < currentStage) refresh();
+              }}
               onRevise={index === selected && canRevise ? revise : undefined} />
           </div>;
         })}
@@ -301,7 +362,7 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
           : selected < currentStage && earlier.state === 'loading' ? <StatusPanel kind="loading" />
             : selected < currentStage && earlier.state === 'error' ? <StatusPanel kind="error" error={earlier.error} retry={earlier.refresh} />
             : invalidLink ? <p role="alert" className="text-sm">{t('Agent.Task.StageLinkInvalid')}</p>
-            : <p className="text-sm text-muted-foreground">{t('Agent.Task.StageEmpty')}</p>}
+            : !attempt && <p className="text-sm text-muted-foreground">{t('Agent.Task.StageEmpty')}</p>}
       </div>
       {generateDraft && <Modal title={t(generateReviewId ? 'Agent.StageReview.RequestRevision' : 'Agent.Task.Generate')} workspace
         onClose={() => { if (!sending.current) setGenerateDraft(undefined); }}>
@@ -316,6 +377,12 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
           {generateReviewId && review?.feedback && <PageGroup title={t('Agent.StageReview.Feedback')}>
             <p className="whitespace-pre-wrap break-words">{review.feedback}</p>
           </PageGroup>}
+          <CheckField label={t('Agent.Task.RevertPrevious')} value={revertPreviousChanges}
+            disabled={!generateDraft.latestDevelopment || !draftIsCurrent || submitting} onChange={setRevertPreviousChanges} />
+          {generateDraft.latestDevelopment && <div className="grid gap-1 break-all text-sm">
+            <p>{t('Agent.Task.PreviousRun', { runId: generateDraft.latestDevelopment.runId })} · {generateDraft.latestDevelopment.assignmentRevision}</p>
+            <p className="break-normal">{t(revertPreviousChanges ? 'Agent.Task.RevertHint' : 'Agent.Task.ContinueHint')}</p>
+          </div>}
           <AgentStageAttachments taskId={taskId} pins={generatePins} canEdit={draftIsCurrent && !submitting}
             inherited={(generateReviewId ? development?.documentVersions : generateDraft.documentVersions) ?? []}
             onChange={next => { setGeneratePins(next); setGeneratePinsChanged(true); }} />

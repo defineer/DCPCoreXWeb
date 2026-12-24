@@ -6,6 +6,7 @@ import { setupServer } from 'msw/node';
 import { z } from 'zod';
 import { genericResponse } from '@/shared/contracts';
 import { confirmCommand, HttpClientManager } from '@/shared/http';
+import { createRunHistoryLoader } from '@/modules/core/agents/agent-command-api';
 import { executePrompt } from '@/modules/core/ai/ai-api';
 
 const origin = 'http://localhost';
@@ -103,4 +104,75 @@ it('allows Execute Prompt to finish after the standard request timeout', async (
     timeout.mockRestore();
     vi.useRealTimers();
   }
+});
+
+it('recovers run history across pages, duplicate delivery and a late commit using exact event IDs', async () => {
+  const observed: (string | null)[] = [];
+  const stamp = '2026-12-19T10:00:00Z';
+  const event = (eventId: string) => ({ eventId, stateRevision: '5', eventType: 'CodingProgress', occurredAtUtc: stamp });
+  const first = event('9007199254740992');
+  const second = event('9007199254740993');
+  const third = event('9007199254740994');
+  const pages = [
+    { history: [first], historyCursor: first.eventId + ':1' },
+    { history: [second, first], historyCursor: second.eventId + ':2', hasMoreEvents: true },
+    { history: [third], historyCursor: third.eventId + ':3' },
+    { history: [third, second, first, event('9')], historyCursor: third.eventId + ':4', historyReset: true },
+  ];
+  handlers.use(http.get(origin + '/api/agent/getagentcommand', ({ request }) => {
+    observed.push(new URL(request.url).searchParams.get('historyCursor'));
+    return HttpResponse.json({
+      run: { runId: '8', state: 'Running', stateRevision: '5', acceptedAtUtc: stamp }, ...pages.shift(),
+    });
+  }));
+  const read = createRunHistoryLoader(client(), '8');
+  const { signal } = new AbortController();
+  await read(signal);
+  expect((await read(signal)).history.map(item => item.eventId)).toEqual([third.eventId, second.eventId, first.eventId]);
+  expect((await read(signal)).history.map(item => item.eventId)).toEqual([third.eventId, second.eventId, first.eventId, '9']);
+  expect(observed).toEqual([null, first.eventId + ':1', second.eventId + ':2', third.eventId + ':3']);
+});
+
+it('recovers coding activity older than the initial history page', async () => {
+  const requests: (string | null)[] = [];
+  const stamp = '2026-12-19T10:00:00Z';
+  const event = (eventId: string, reasonCode: string) => ({
+    eventId, reasonCode, eventType: 'CodingProgress', occurredAtUtc: stamp, stateRevision: '3',
+  });
+  const start = event('1', 'CodexCommandStarted.1');
+  const end = event('2', 'CodexCommandFailed.1');
+  handlers.use(http.get(origin + '/api/agent/getagentcommand', ({ request }) => {
+    const cursor = new URL(request.url).searchParams.get('historyCursor');
+    requests.push(cursor);
+    return HttpResponse.json({
+      run: { runId: '8', state: 'Running', commandType: 'CodingCommand', stateRevision: '3', acceptedAtUtc: stamp },
+      history: cursor === null ? [end] : cursor === '0:0' ? [start] : [end],
+      historyCursor: cursor === '0:0' ? '1:1' : '2:2', hasMoreEvents: cursor === '0:0',
+    });
+  }));
+  const detail = await createRunHistoryLoader(client(), '8')(new AbortController().signal);
+  expect(detail.history).toEqual([end, start]);
+  expect(requests).toEqual([null, '0:0', '1:1']);
+});
+
+it('keeps the last complete run checkpoint when a catch-up page fails', async () => {
+  const observed: (string | null)[] = [];
+  const stamp = '2026-12-19T10:00:00Z';
+  handlers.use(http.get(origin + '/api/agent/getagentcommand', ({ request }) => {
+    observed.push(new URL(request.url).searchParams.get('historyCursor'));
+    const page = observed.length;
+    if (page === 3) return HttpResponse.json({ invalid: true });
+    const eventId = String(page === 4 ? 2 : page);
+    return HttpResponse.json({
+      run: { runId: '8', state: 'Running', stateRevision: '5', acceptedAtUtc: stamp },
+      history: [{ eventId, stateRevision: '5', eventType: 'Running', occurredAtUtc: stamp }],
+      historyCursor: eventId + ':' + eventId, hasMoreEvents: page === 2,
+    });
+  }));
+  const read = createRunHistoryLoader(client(), '8');
+  const { signal } = new AbortController();
+  await read(signal);
+  await expect(read(signal)).rejects.toThrow();
+  expect((await read(signal)).history.map(item => item.eventId)).toEqual(['2', '1']);
+  expect(observed).toEqual([null, '1:1', '2:2', '1:1']);
 });

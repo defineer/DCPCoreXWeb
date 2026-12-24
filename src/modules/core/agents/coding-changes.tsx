@@ -19,7 +19,7 @@ const actions = [
 
 type CodingAction = typeof actions[number];
 
-export function CodingChanges({ run, refresh }: { run: AgentRun; refresh: () => void }) {
+export function CodingChanges({ run, refresh, outdated }: { run: AgentRun; refresh: () => void; outdated?: boolean }) {
   const { http } = useSession();
   const { canAction } = useWorkspace();
   const { t, number } = useGlobalization();
@@ -76,7 +76,7 @@ export function CodingChanges({ run, refresh }: { run: AgentRun; refresh: () => 
           rows={review.files} rowId={file => file.path} resizable />}
         <div className="flex flex-wrap gap-2">
           {actions.map(item => canAction(agentPages.detail, item.grant) &&
-            <Button key={item.action} disabled={busy || !review[item.allowed]} onClick={() => void submit(item)}>
+            <Button key={item.action} disabled={busy || !review[item.allowed] || (item.allowed === 'canMerge' && outdated)} onClick={() => void submit(item)}>
               {t('Agent.Changes.' + item.label)}
             </Button>)}
         </div>
