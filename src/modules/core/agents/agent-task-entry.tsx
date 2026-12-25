@@ -7,6 +7,7 @@ import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, Field, TextAreaField } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
 import { createAgentTask, getAgentCommand, getAgentTask, maxAgentCommandLength, submitAgentCommand } from './agent-command-api';
+import { agentCommand, agentRole, agentState } from './agent-constants';
 import { validCodingContext } from './coding-command-properties';
 import { AgentStageAttachments } from './agent-stage-attachments';
 import { hasUnansweredQuestions } from './agent-stage-review';
@@ -52,7 +53,7 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
     : Promise.resolve(undefined), [http, previousAnalysisRunId]);
   const previousResult = useResource(loadPrevious);
   const previous = previousResult.state === 'ready' && previousResult.data?.agentTaskId === taskId &&
-    previousResult.data?.run.agentDefinitionKey === 'AnalystAgent' ? previousResult.data : undefined;
+    previousResult.data?.run.agentDefinitionKey === agentRole.analyst ? previousResult.data : undefined;
   const previousPins = previous?.documentVersions ?? [];
   const updating = planning ? updatePlan : updateAnalysis;
   const planInstructions = t('Agent.Task.PlanInstructions');
@@ -68,16 +69,17 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
   const revisionSource = revision.state === 'ready' ? revision.data : undefined;
   const validRevision = !revisionReviewId || (revisionSource?.agentTaskId === taskId &&
     revisionSource.stageReview?.reviewId === revisionReviewId &&
-    revisionSource.run.agentDefinitionKey === (planning ? 'ArchitectAgent' : 'AnalystAgent'));
+    revisionSource.run.agentDefinitionKey === (planning ? agentRole.architect : agentRole.analyst));
   const inheritedPins = revisionSource ? revisionSource.documentVersions ?? []
     : planning ? analysis?.documentVersions ?? [] : previousPins;
   const pins = selectedVersions ?? inheritedPins;
   const analysisPending = planning && analysis?.taskStages?.some(stage =>
-    stage.agentDefinitionKey === 'AnalystAgent' && stage.hasPendingRun);
+    stage.agentDefinitionKey === agentRole.analyst && stage.hasPendingRun);
   const validAnalysis = analysis?.agentTaskId === taskId && analysis.resultId === analysisResultId &&
-    analysis.run.state === 'Completed' && analysis.latestAnalysis?.runId === analysisRunId &&
+    analysis.run.state === agentState.completed && analysis.latestAnalysis?.runId === analysisRunId &&
     analysis.latestAnalysis?.resultId === analysisResultId &&
-    analysis.stageReview?.approved === true && !hasUnansweredQuestions(analysis.stageReview) && analysis.run.agentDefinitionKey === 'AnalystAgent' && !!analysis.run.taskId;
+    analysis.stageReview?.approved === true && !hasUnansweredQuestions(analysis.stageReview) &&
+    analysis.run.agentDefinitionKey === agentRole.analyst && !!analysis.run.taskId;
   const load = useCallback((signal: AbortSignal) => validTaskId
     ? getAgentTask(http, taskId, signal)
     : Promise.resolve(undefined), [http, taskId, validTaskId]);
@@ -112,7 +114,7 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
     requestKey.current = key;
     try {
       const run = await submitAgentCommand(http, key, {
-        type: 'CodingCommand', agent: planning ? 'ArchitectAgent' : 'AnalystAgent',
+        type: agentCommand.coding, agent: planning ? agentRole.architect : agentRole.analyst,
         instructions: planning ? planInstructions + (updatePlan && planChanges.trim() ? changeHeading + planChanges.trim() : '') : task.originalRequest,
         context: {
           agentTaskId: task.agentTaskId, productKeyName: task.productKeyName, productVersion: task.productVersion,

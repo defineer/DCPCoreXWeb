@@ -1,5 +1,6 @@
 import { useGlobalization } from '@/shared/globalization';
 import type { AgentCommandDetail, AgentRunHistory } from './agent-command-api';
+import { agentCommand, agentState, codingProgressEvent } from './agent-constants';
 
 const milestones = new Set([
   'PreparingWorkspace', 'ProviderStarting', 'ReviewingChanges', 'CodexTurnStarted', 'CodexPlanUpdated',
@@ -20,7 +21,7 @@ export function activityRows(detail: AgentCommandDetail) {
   const rows: { event: AgentRunHistory; name: string; ordinal?: string; status?: string; error: boolean }[] = [];
   for (const event of detail.history) {
     const code = event.reasonCode;
-    if (event.eventType !== 'CodingProgress' || !code) continue;
+    if (event.eventType !== codingProgressEvent || !code) continue;
     const match = action.exec(code);
     if (!match && !planCounts(code) && !milestones.has(code) && !errors.has(code)) continue;
     const key = (event.attemptId ?? '') + '/' + (match ? match[3] : code);
@@ -28,7 +29,7 @@ export function activityRows(detail: AgentCommandDetail) {
     seen.add(key);
     if (match) {
       const [, name, state, ordinal] = match;
-      const status = state === 'Started' && detail.run.state !== 'Running' ? 'Unconfirmed' : state;
+      const status = state === 'Started' && detail.run.state !== agentState.running ? 'Unconfirmed' : state;
       rows.push({ event, name, ordinal, status, error: status === 'Failed' || status === 'Declined' });
     } else rows.push({ event, name: code, error: errors.has(code) });
   }
@@ -47,7 +48,7 @@ export function progressLabel(code: string | null | undefined, t: Translate) {
 
 export function CodexActivity({ detail }: { detail: AgentCommandDetail }) {
   const { t, date } = useGlobalization();
-  if (detail.run.commandType !== 'CodingCommand') return null;
+  if (detail.run.commandType !== agentCommand.coding) return null;
   const rows = activityRows(detail);
   if (!rows.length) return null;
   const title = t('Agent.Activity.Title');

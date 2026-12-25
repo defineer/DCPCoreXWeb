@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { withQuery, type HttpClientManager } from '@/shared/http';
 import { documentVersionPin, type DocumentVersionPin } from '@/shared/document-operations';
+import { agentCommand, agentRole, agentState } from './agent-constants';
+
+const activeStates = [agentState.accepted, agentState.waitingForExecutor, agentState.dispatchPending,
+  agentState.workerAccepted, agentState.running] as const;
 
 const unsignedId = z.string().regex(/^(0|[1-9][0-9]{0,18})$/);
 const runSchema = z.object({
@@ -12,8 +16,7 @@ const runSchema = z.object({
   taskId: z.string().nullish(),
   agentTaskId: unsignedId.nullish(),
   stateRevision: unsignedId,
-  state: z.enum(['Accepted', 'WaitingForExecutor', 'DispatchPending', 'WorkerAccepted', 'Running', 'CancelPending',
-    'Canceled', 'Completed', 'Failed', 'Unknown']),
+  state: z.enum([...activeStates, agentState.cancelPending, agentState.canceled, agentState.completed, agentState.failed, agentState.unknown]),
   acceptedAtUtc: z.string(),
   startedAtUtc: z.string().nullish(),
   completedAtUtc: z.string().nullish(),
@@ -42,7 +45,7 @@ const stageReviewSchema = z.object({
 export type AgentStageReviewView = z.infer<typeof stageReviewSchema>;
 
 const taskStageSchema = z.object({
-  agentDefinitionKey: z.enum(['AnalystAgent', 'ArchitectAgent', 'DeveloperAgent']),
+  agentDefinitionKey: z.enum([agentRole.analyst, agentRole.architect, agentRole.developer]),
   latestRun: runSchema.nullish(),
   latestResult: stageResultSchema.nullish(),
   hasPendingRun: z.boolean().optional(),
@@ -90,7 +93,7 @@ export type AgentRunHistory = z.infer<typeof historySchema>;
 
 export const maxAgentCommandLength = 8192;
 export const agentRunPageSize = 50;
-export const activeAgentStates = new Set<AgentRun['state']>(['Accepted', 'WaitingForExecutor', 'DispatchPending', 'WorkerAccepted', 'Running']);
+export const activeAgentStates = new Set<AgentRun['state']>(activeStates);
 
 const endpoint = '/api/agent/';
 
@@ -158,12 +161,12 @@ export type CodingContext = {
 };
 
 export type CommandDraft = { instructions: string } & (
-  | { type: 'TextCommand' }
-  | { type: 'CodingCommand'; agent: string; context: CodingContext }
+  | { type: typeof agentCommand.text }
+  | { type: typeof agentCommand.coding; agent: string; context: CodingContext }
 );
 
 export function submitAgentCommand(http: HttpClientManager, requestKey: string, draft: CommandDraft) {
-  const coding = draft.type === 'CodingCommand' ? {
+  const coding = draft.type === agentCommand.coding ? {
     agentDefinitionKey: draft.agent,
     taskContext: { ...draft.context, taskId: draft.context.taskId || undefined },
   } : {};
@@ -200,7 +203,7 @@ export function createRunHistoryLoader(http: HttpClientManager, runId: string) {
         return detail;
       }
       // Initial responses contain only the newest page. Recover older action starts before saving the cursor.
-      if (cursor === undefined && detail.run.commandType === 'CodingCommand' &&
+      if (cursor === undefined && detail.run.commandType === agentCommand.coding &&
         BigInt(detail.historyCursor.split(':')[1]) > BigInt(detail.history.length)) {
         cursor = '0:0';
         continue;

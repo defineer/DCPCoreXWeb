@@ -1,39 +1,41 @@
-import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useSession } from '@/app/session';
 import { useGlobalization } from '@/shared/globalization';
 import type { DocumentVersionPin } from '@/shared/document-operations';
-import { withQuery } from '@/shared/http';
-import { useResource } from '@/shared/resource';
+import { ApiFailure, withQuery } from '@/shared/http';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, CheckField, Modal } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
 import { activeAgentStates, createRunHistoryLoader, submitAgentCommand, type AgentCommandDetail, type AgentStageReviewView } from './agent-command-api';
+import { agentCommand, agentRole, agentState, agentReason } from './agent-constants';
 
 import { CodexActivity } from './codex-activity';
 import { AgentStageAttachments } from './agent-stage-attachments';
 import { AgentStageReview, hasUnansweredQuestions } from './agent-stage-review';
+import { useAgentDetailResource } from './use-agent-detail-resource';
 
 const stages = [
-  { key: 'Analysis', role: 'AnalystAgent' },
-  { key: 'Architecture', role: 'ArchitectAgent' },
-  { key: 'Development', role: 'DeveloperAgent' },
+  { key: 'Analysis', role: agentRole.analyst },
+  { key: 'Architecture', role: agentRole.architect },
+  { key: 'Development', role: agentRole.developer },
 ] as const;
 
 export function agentStageIndex(role: string | null | undefined) {
   return stages.findIndex(stage => stage.role === role);
 }
 
-export function AgentTaskStages({ current, taskId, canStartStage, currentActions, refresh, renderDetails }: {
+export function AgentTaskStages({ current, taskId, canSubmit, recovering, currentActions, refresh, renderDetails }: {
   current: AgentCommandDetail;
   taskId: string;
-  canStartStage: boolean;
+  canSubmit: boolean;
+  recovering: boolean;
   currentActions: ReactNode;
   refresh: () => void;
   renderDetails: (detail: AgentCommandDetail) => ReactNode;
 }) {
   const { http } = useSession();
-  const { t } = useGlobalization();
+  const { t, error: errorMessage } = useGlobalization();
   const navigate = useNavigate();
   const id = useId();
   const currentStage = agentStageIndex(current.run.agentDefinitionKey);
@@ -54,18 +56,17 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   const [generationFailure, setGenerationFailure] = useState<unknown>();
   const submission = useRef<{ identity: string; key: string } | undefined>(undefined);
   const sending = useRef(false);
-  // A catch-up can include changes to earlier reviews while their editor is open.
-  const sourceSnapshot = selected < currentStage ? current : undefined;
-  const { predecessorRunId, predecessorResultId } = current;
+  // A refreshed task can have new approvals even when the predecessor IDs are unchanged.
   const load = useCallback(async (signal: AbortSignal) => {
     const earlier: AgentCommandDetail[] = [];
-    let runId = sourceSnapshot?.predecessorRunId ?? predecessorRunId;
-    let resultId = predecessorResultId;
+    let runId = current.predecessorRunId;
+    let resultId = current.predecessorResultId;
     for (let index = currentStage - 1; index >= 0; index--) {
       if (!runId || !resultId) return { results: earlier, invalidAt: index };
       const source = await createRunHistoryLoader(http, runId)(signal);
       if (source.agentTaskId !== taskId || source.run.runId !== runId ||
-        source.run.state !== 'Completed' || source.resultId !== resultId || source.run.agentDefinitionKey !== stages[index].role) {
+        source.run.state !== agentState.completed || source.resultId !== resultId ||
+        source.run.agentDefinitionKey !== stages[index].role) {
         return { results: earlier, invalidAt: index };
       }
       earlier[index] = source;
@@ -73,11 +74,29 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
       resultId = source.predecessorResultId;
     }
     return { results: earlier, invalidAt: null };
-  }, [currentStage, http, predecessorResultId, predecessorRunId, sourceSnapshot, taskId]);
-  const earlier = useResource(load);
-  const stageDetail = (index: number) => index === currentStage ? current :
-    earlier.state === 'ready' ? earlier.data.results[index] :
-    earlier.state === 'loading' ? earlier.previousData?.results[index] : undefined;
+  }, [current, currentStage, http, taskId]);
+  const { predecessorRunId, predecessorResultId } = current;
+  const scope = useMemo(() => ({ http, taskId, currentStage, predecessorRunId, predecessorResultId }),
+    [http, taskId, currentStage, predecessorRunId, predecessorResultId]);
+  const earlier = useAgentDetailResource(load, scope);
+  const checkingApprovals = currentStage > 0 && earlier.state === 'loading';
+  const canStartStage = canSubmit && !recovering && !earlier.recovering;
+  const canKeepGenerate = canSubmit && earlier.detail?.invalidAt === null;
+  const clearGenerate = useCallback(() => {
+    setGenerateDraft(undefined);
+    setGenerateReviewId(undefined);
+    setGeneratePins([]);
+    setGeneratePinsChanged(false);
+    setRevertPreviousChanges(false);
+    setGenerationFailure(undefined);
+    submission.current = undefined;
+  }, []);
+  useEffect(() => {
+    if (!canKeepGenerate) clearGenerate();
+  }, [canKeepGenerate, generateDraft, clearGenerate]);
+  useEffect(() => () => { submission.current = undefined; }, []);
+
+  const stageDetail = (index: number) => index === currentStage ? current : earlier.detail?.results[index];
   const detail = stageDetail(selected);
   const reviewFor = (item?: AgentCommandDetail) => {
     if (!item) return undefined;
@@ -91,7 +110,7 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   const development = stageDetail(2);
   const latestAnalysis = current.latestAnalysis;
   const latestArchitecture = current.latestArchitecture;
-  const approved = (item?: AgentCommandDetail) => !!item && !blockedRuns[item.run.runId] &&
+  const approved = (item?: AgentCommandDetail) => !checkingApprovals && !!item && !blockedRuns[item.run.runId] &&
     !!reviewFor(item)?.approved && !hasUnansweredQuestions(reviewFor(item));
   const planOutdated = !!plan && (!!plan.outdated || (!!analysis &&
     plan.predecessorApprovalId !== reviewFor(analysis)?.reviewId) || !!latestAnalysis &&
@@ -109,10 +128,11 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   const planPending = !!summaries[1]?.hasPendingRun;
   const designSourceReady = !!analysis && analysis.agentTaskId === taskId &&
     analysis.run.runId === latestAnalysis?.runId && analysis.resultId === latestAnalysis?.resultId &&
-    analysis.run.state === 'Completed' && analysis.run.agentDefinitionKey === stages[0].role;
-  const planUpdate = !!latestArchitecture || (plan?.run.state === 'Completed' && !!plan.resultId);
+    analysis.run.state === agentState.completed && analysis.run.agentDefinitionKey === stages[0].role;
+  const planUpdate = !!latestArchitecture || (plan?.run.state === agentState.completed && !!plan.resultId);
   const stageRunning = summaries[selected]?.hasPendingRun || (!!detail &&
-    (activeAgentStates.has(detail.run.state) || detail.run.state === 'CancelPending' || detail.run.state === 'Unknown'));
+    (activeAgentStates.has(detail.run.state) || detail.run.state === agentState.cancelPending ||
+      detail.run.state === agentState.unknown));
   const showAnalysisAction = canStartStage && !stageRunning && selected === 0;
   const showDesignAction = canStartStage && !stageRunning && selected === 1;
   const canDesign = designSourceReady && approved(analysis) && !analysisPending;
@@ -121,7 +141,7 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
   const generateBlocked = analysisPending || planPending || !approved(plan) || !approved(analysis);
   const canPrepareGenerate = canStartStage && !planOutdated &&
     !!latestAnalysis && !!latestArchitecture &&
-    plan?.run.state === 'Completed' && plan.run.runId === latestArchitecture.runId &&
+    plan?.run.state === agentState.completed && plan.run.runId === latestArchitecture.runId &&
     plan.resultId === latestArchitecture.resultId && !!plan.revision && !!plan.answer &&
     !!plan.run.taskId && !!plan.run.productKeyName && !!plan.run.productVersion;
   const previous = current.latestDevelopment;
@@ -132,7 +152,7 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
     (!current.latestDevelopment || current.latestDevelopment.runId === development.run.runId) : true;
   const latestResults = [latestAnalysis, latestArchitecture, current.latestDevelopment];
   const latest = latestResults[selected];
-  const canApprove = canStartStage && detail?.run.state === 'Completed' && !outdated[selected] &&
+  const canApprove = canStartStage && detail?.run.state === agentState.completed && !outdated[selected] &&
     detail.run.runId === latest?.runId && detail.resultId === latest?.resultId &&
     (selected === 0 || (selected === 1 ? canDesign : canGenerate));
   const draftIsCurrent = canGenerate && !summaries[2]?.hasPendingRun && generateDraft?.stageReview?.reviewId === reviewFor(plan)?.reviewId &&
@@ -216,7 +236,7 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
     submission.current = { identity, key };
     try {
       const run = await submitAgentCommand(http, key, {
-        type: 'CodingCommand', agent: 'DeveloperAgent', instructions: 'Implement the reviewed Architecture result.',
+        type: agentCommand.coding, agent: agentRole.developer, instructions: 'Implement the reviewed Architecture result.',
         context: {
           agentTaskId: taskId, productKeyName: source.productKeyName, productVersion: source.productVersion,
           taskId: source.taskId, predecessorRunId: source.runId, predecessorResultId: resultId,
@@ -229,12 +249,17 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
           documentVersions: generatePinsChanged ? [...generatePins] : undefined,
         },
       });
-      setGenerateDraft(undefined);
-      submission.current = undefined;
+      if (submission.current?.key !== key) return;
+      clearGenerate();
       toast.success(t('Agent.Command.Submitted'));
       navigate(withQuery('/agentexecutiondetail', { runId: run.runId }));
     } catch (error) {
-      setGenerationFailure(error);
+      if (submission.current?.key !== key) return;
+      if (error instanceof ApiFailure && [401, 403, 404].includes(error.status)) {
+        clearGenerate();
+        toast.error(errorMessage(error, true));
+        refresh();
+      } else setGenerationFailure(error);
     } finally {
       sending.current = false;
       setSubmitting(false);
@@ -290,8 +315,8 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
         </div>
       </header>
       <div className="grid gap-3 p-3">
-        {detail?.run.state === 'WaitingForExecutor' && detail.run.outcomeCode === 'DefaultExecutorInvalid' &&
-          <p role="status" className="break-words text-sm">{t('Agent.Reason.DefaultExecutorInvalid')}</p>}
+        {detail?.run.state === agentState.waitingForExecutor && detail.run.outcomeCode === agentReason.defaultExecutorInvalid &&
+          <p role="status" className="break-words text-sm">{t('Agent.Reason.' + agentReason.defaultExecutorInvalid)}</p>}
         {detail && <CodexActivity detail={detail} />}
         {attempt && attempt.runId !== detail?.run.runId && <p className="break-words text-sm">
           <Link className="text-primary underline" to={withQuery('/agentexecutiondetail', { runId: attempt.runId })}>
@@ -309,7 +334,9 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
           to={withQuery('/agentexecutiondetail', { runId: priorResult.runId })}>
           {t('Agent.Task.OpenSource', { stage: stageLabel(selected - 1), runId: priorResult.runId })}
         </Link> : ((showDesignAction && !canDesign) || (showGenerateAction && !canGenerate && !planOutdated)) &&
-          <p role="status" className="text-sm">{t('Agent.StageReview.StageBlocked', { stage: stageLabel(selected - 1) })}</p>}
+          <p role="status" className="text-sm">
+            {checkingApprovals ? t('Common.Loading') : t('Agent.StageReview.StageBlocked', { stage: stageLabel(selected - 1) })}
+          </p>}
         {selected === 2 && detail?.revertRevision && <p className="break-all text-sm">
           {t('Agent.Event.PreviousChangesReverted')} · {detail.revertRevision}
         </p>}
@@ -329,6 +356,7 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
             </li>)}
           </ul>
         </section>}
+        {earlier.state === 'error' && <StatusPanel kind="error" error={earlier.error} retry={earlier.refresh} />}
         {stages.map((_, index) => {
           const item = stageDetail(index);
           const stageReview = reviewFor(item);
@@ -360,11 +388,11 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
           : <p className="text-sm text-muted-foreground">{t(activeAgentStates.has(detail.run.state)
             ? 'Agent.Execution.NoAnswer' : 'Agent.Execution.AnswerUnavailable')}</p>
           : selected < currentStage && earlier.state === 'loading' ? <StatusPanel kind="loading" />
-            : selected < currentStage && earlier.state === 'error' ? <StatusPanel kind="error" error={earlier.error} retry={earlier.refresh} />
+            : selected < currentStage && earlier.state === 'error' ? null
             : invalidLink ? <p role="alert" className="text-sm">{t('Agent.Task.StageLinkInvalid')}</p>
             : !attempt && <p className="text-sm text-muted-foreground">{t('Agent.Task.StageEmpty')}</p>}
       </div>
-      {generateDraft && <Modal title={t(generateReviewId ? 'Agent.StageReview.RequestRevision' : 'Agent.Task.Generate')} workspace
+      {canKeepGenerate && generateDraft && <Modal title={t(generateReviewId ? 'Agent.StageReview.RequestRevision' : 'Agent.Task.Generate')} workspace
         onClose={() => { if (!sending.current) setGenerateDraft(undefined); }}>
         <div className="grid gap-3">
           <DefinitionList items={[
@@ -387,7 +415,9 @@ export function AgentTaskStages({ current, taskId, canStartStage, currentActions
             inherited={(generateReviewId ? development?.documentVersions : generateDraft.documentVersions) ?? []}
             onChange={next => { setGeneratePins(next); setGeneratePinsChanged(true); }} />
           {generatePinsChanged && <p role="status">{t('Agent.StageReview.AttachmentChanges')}</p>}
-          {!draftIsCurrent && <p role="status" className="text-sm">{t('Agent.Task.Outdated')}</p>}
+          {!draftIsCurrent && <p role="status" className="text-sm">
+            {t(checkingApprovals ? 'Common.Loading' : 'Agent.Task.Outdated')}
+          </p>}
           {generationFailure != null && <StatusPanel kind="error" error={generationFailure} />}
           <Button variant="primary" disabled={submitting || !draftIsCurrent} onClick={() => void submitGenerate()}>
             {t(generateReviewId ? 'Agent.StageReview.SubmitRevision' : 'Agent.Task.SubmitGenerate')}

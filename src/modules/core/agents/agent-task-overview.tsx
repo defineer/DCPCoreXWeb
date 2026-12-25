@@ -9,9 +9,12 @@ import { DataTable } from '@/shared/ui/data-table';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button } from '@/shared/ui/primitives';
 import { getAgentTaskOverview } from './agent-command-api';
+import { agentRole } from './agent-constants';
 import { agentPages } from './agent-permissions';
 
-const stageNames = { AnalystAgent: 'Analysis', ArchitectAgent: 'Architecture', DeveloperAgent: 'Development' } as const;
+const stageNames = {
+  [agentRole.analyst]: 'Analysis', [agentRole.architect]: 'Architecture', [agentRole.developer]: 'Development',
+} as const;
 const runPath = (runId: string) => withQuery('/agentexecutiondetail', { runId });
 
 export function AgentTaskOverview({ taskId, canSubmit, onStart, onClose }: {
@@ -56,7 +59,7 @@ export function AgentTaskOverview({ taskId, canSubmit, onStart, onClose }: {
               </p>}
           </> : <>
             <p className="text-sm">{t('Agent.Task.NoStageRun')}</p>
-            {stage.agentDefinitionKey === 'AnalystAgent' && canSubmit && result.state === 'ready' &&
+            {stage.agentDefinitionKey === agentRole.analyst && canSubmit && result.state === 'ready' &&
               <Button variant="primary" onClick={onStart}>{t('Agent.Task.StartAnalysis')}</Button>}
           </>}
         </PageGroup>)}

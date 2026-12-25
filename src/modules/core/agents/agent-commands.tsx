@@ -15,12 +15,14 @@ import { Toolbar } from '@/shared/ui/toolbar';
 import { toast } from '@/shared/ui/toasts';
 import { activeAgentStates, agentRunPageSize, createRunHistoryLoader, listAgentCommands, maxAgentCommandLength,
   stopAgentCommand, submitAgentCommand, type AgentCommandDetail, type AgentRun, type AgentRunHistory, type CommandDraft } from './agent-command-api';
+import { agentCommand, agentRole, agentState, agentReason, codingProgressEvent } from './agent-constants';
 import { agentActions, agentPages } from './agent-permissions';
 import { CodexActivity, progressLabel } from './codex-activity';
 import { AgentTaskEntry } from './agent-task-entry';
 import { AgentTaskOverview } from './agent-task-overview';
 import { AgentTaskPicker } from './agent-task-picker';
 import { AgentTaskStages, agentStageIndex } from './agent-task-stages';
+import { useAgentDetailResource } from './use-agent-detail-resource';
 import { useCodingRepositories } from './coding-repository-api';
 import { CodingChanges } from './coding-changes';
 import { CodingCommandProperties, validCodingContext } from './coding-command-properties';
@@ -34,27 +36,29 @@ function useAgentPageAccess(page: string) {
   return state.stage === 'authenticated' && state.session.customerId === 0 && canPage(page);
 }
 
-const emptyCommand: CommandDraft = { type: 'TextCommand', instructions: '' };
-const specialists = ['AnalystAgent', 'ArchitectAgent', 'DeveloperAgent', 'TesterAgent'];
+const stateEvents: readonly string[] = [agentState.waitingForExecutor, agentState.running, agentState.cancelPending,
+  agentState.canceled, agentState.failed, agentState.completed, agentState.unknown];
+const emptyCommand: CommandDraft = { type: agentCommand.text, instructions: '' };
+const specialists = [agentRole.analyst, agentRole.architect, agentRole.developer, agentRole.tester];
 
 function AgentCommandCommonProperties({ draft, disabled, onChange }: {
   draft: CommandDraft; disabled: boolean; onChange: (value: CommandDraft) => void;
 }) {
   const { t, number } = useGlobalization();
-  const coding = draft.type === 'CodingCommand';
-  const agents = coding ? specialists : ['StandardGeneralAgent'];
+  const coding = draft.type === agentCommand.coding;
+  const agents = coding ? specialists : [agentRole.general];
 
   function changeType(type: string) {
-    onChange(type === 'CodingCommand'
+    onChange(type === agentCommand.coding
       ? {
-        type, instructions: draft.instructions, agent: 'AnalystAgent',
+        type, instructions: draft.instructions, agent: agentRole.analyst,
         context: { productKeyName: '', productVersion: '', taskId: '' },
       }
-      : { type: 'TextCommand', instructions: draft.instructions });
+      : { type: agentCommand.text, instructions: draft.instructions });
   }
 
   function changeAgent(agent: string) {
-    if (draft.type !== 'CodingCommand') return;
+    if (draft.type !== agentCommand.coding) return;
     onChange({
       ...draft, agent,
       context: { ...draft.context, taskId: '', predecessorRunId: undefined, predecessorResultId: undefined },
@@ -64,9 +68,9 @@ function AgentCommandCommonProperties({ draft, disabled, onChange }: {
   return <PageGroup title={t('Agent.Command.Common')}>
     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
       <SelectField label={t('Agent.Command.Type')} value={draft.type} disabled={disabled}
-        options={['TextCommand', 'CodingCommand'].map(value => ({ value, label: t('Agent.Command.' + value) }))}
+        options={[agentCommand.text, agentCommand.coding].map(value => ({ value, label: t('Agent.Command.' + value) }))}
         onChange={changeType} />
-      <SelectField label={t('Agent.Command.Agent')} value={coding ? draft.agent : 'StandardGeneralAgent'}
+      <SelectField label={t('Agent.Command.Agent')} value={coding ? draft.agent : agentRole.general}
         disabled={disabled || !coding} options={agents.map(value => ({ value, label: t('Agent.Command.' + value) }))}
         onChange={changeAgent} />
     </div>
@@ -94,14 +98,14 @@ export function AgentCommand() {
   const canCreateTask = allowed && canAction(agentPages.command, agentActions.submit);
   const [draft, setDraft] = useState<CommandDraft>(emptyCommand);
   const { instructions } = draft;
-  const repositories = useCodingRepositories(true, canCreateTask && taskId === null && draft.type === 'CodingCommand');
+  const repositories = useCodingRepositories(true, canCreateTask && taskId === null && draft.type === agentCommand.coding);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   const requestKey = useRef<string | undefined>(undefined);
   const sending = useRef(false);
   const canSubmit = allowed && canAction(agentPages.command, agentActions.submit) && !pending &&
     instructions.trim().length > 0 && instructions.length <= maxAgentCommandLength &&
-    (draft.type !== 'CodingCommand' || (validCodingContext(draft.context) && repositories.state === 'ready' &&
+    (draft.type !== agentCommand.coding || (validCodingContext(draft.context) && repositories.state === 'ready' &&
       repositories.data.some(repository => repository.productKeyName === draft.context.productKeyName)));
 
   function edit(value: CommandDraft) {
@@ -170,12 +174,13 @@ export function AgentCommand() {
           if (canPage(agentPages.detail)) navigate(executionPath(runId));
         }} /> : <form className="grid min-w-0 gap-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
         <AgentCommandCommonProperties draft={draft} disabled={pending} onChange={edit} />
-        {draft.type === 'CodingCommand' && <CodingCommandProperties agent={draft.agent} context={draft.context} repositories={repositories}
+        {draft.type === agentCommand.coding && <CodingCommandProperties agent={draft.agent} context={draft.context}
+          repositories={repositories}
           disabled={pending} onChange={context => edit({ ...draft, context })} />}
         <div className="grid min-w-0 gap-3">
           {failure != null && <div className="grid gap-2">
             <StatusPanel kind="error" error={failure} />
-            <p className="text-sm">{t(draft.type === 'CodingCommand' ? 'Agent.Command.RetryCoding' : 'Agent.Command.Retry')}</p>
+            <p className="text-sm">{t(draft.type === agentCommand.coding ? 'Agent.Command.RetryCoding' : 'Agent.Command.Retry')}</p>
           </div>}
           <Button className="justify-self-start" type="submit" variant="primary" disabled={!canSubmit}>
             {t('Agent.Command.Submit')}
@@ -187,7 +192,8 @@ export function AgentCommand() {
 }
 
 function duration(run: AgentRun) {
-  if (!run.startedAtUtc || (!run.completedAtUtc && !activeAgentStates.has(run.state) && run.state !== 'CancelPending')) return '—';
+  if (!run.startedAtUtc ||
+    (!run.completedAtUtc && !activeAgentStates.has(run.state) && run.state !== agentState.cancelPending)) return '—';
   const elapsed = (run.completedAtUtc ? Date.parse(run.completedAtUtc) : Date.now()) - Date.parse(run.startedAtUtc);
   if (!Number.isFinite(elapsed) || elapsed < 0) return '—';
   const seconds = Math.floor(elapsed / 1000);
@@ -197,8 +203,8 @@ function duration(run: AgentRun) {
 
 function useCommandLabels() {
   const { t } = useGlobalization();
-  return (key?: string | null) => key && [...specialists, 'StandardGeneralAgent', 'ConfiguredAICommand',
-    'CodingCommand', 'TextCommand'].includes(key) ? t('Agent.Command.' + key) : key ?? '—';
+  return (key?: string | null) => key && [...specialists, agentRole.general, 'ConfiguredAICommand',
+    agentCommand.coding, agentCommand.text].includes(key) ? t('Agent.Command.' + key) : key ?? '—';
 }
 
 export function AgentExecutionList() {
@@ -271,16 +277,16 @@ export function AgentExecutionDetail() {
   const validId = /^[1-9][0-9]{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n;
   const load = useMemo(() => allowed && validId ? createRunHistoryLoader(http, id)
     : async () => undefined, [allowed, validId, http, id]);
-  const result = useResource(load);
-  const source = result.state === 'ready' ? result.data : result.state === 'loading' ? result.previousData : undefined;
+  const result = useAgentDetailResource(load);
+  const source = result.detail;
   const data = source?.run.runId === id ? source : undefined;
   const run = data?.run;
   const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   const stopInProgress = useRef(false);
-  const canStop = run != null && activeAgentStates.has(run.state) &&
+  const canStop = !result.recovering && run != null && activeAgentStates.has(run.state) &&
     canAction(agentPages.detail, agentActions.stop) && !stopping;
-  const inProgress = !!run && (activeAgentStates.has(run.state) || run.state === 'CancelPending');
+  const inProgress = !!run && (activeAgentStates.has(run.state) || run.state === agentState.cancelPending);
   const refresh = result.refresh;
 
   const [subscription, setSubscription] = useState<{ id: string; status: LiveStatus }>();
@@ -348,26 +354,27 @@ export function AgentExecutionDetail() {
 
   const label = useCommandLabels();
   function reasonLabel(reason?: string | null) {
-    return reason && ['ExecutorCapacityUnavailable', 'DefaultExecutorInvalid', 'ExecutorAvailable',
+    return reason && ['ExecutorCapacityUnavailable', agentReason.defaultExecutorInvalid, 'ExecutorAvailable',
       'ExecutorReplacedBeforeStart', 'AssignmentQueueExpired', 'AssignmentExpiredBeforeStart',
-      'RejectedBeforeStart', 'AdmissionExpired'].includes(reason) ? t('Agent.Reason.' + reason) : reason ?? '—';
+      agentReason.rejectedBeforeStart, 'AdmissionExpired'].includes(reason) ? t('Agent.Reason.' + reason) : reason ?? '—';
   }
   function eventLabel(item: AgentRunHistory) {
     const event = item.eventType;
-    if (item.reasonCode === 'RejectedBeforeStart') return t('Agent.Reason.RejectedBeforeStart');
+    if (item.reasonCode === agentReason.rejectedBeforeStart) return reasonLabel(item.reasonCode);
     if (event === 'ExecutionSettled') {
       if (item.reasonCode === 'ExecutionUnconfirmed') return t('Agent.Event.SettledUnconfirmed');
       if (item.reasonCode === 'CanceledBeforeStart') return t('Agent.Execution.State.Canceled');
     }
-    if (event === 'CodingProgress' && item.reasonCode &&
+    if (event === codingProgressEvent && item.reasonCode &&
       ['ContinuingPreviousWork', 'RevertingPreviousChanges', 'NothingToRevert'].includes(item.reasonCode))
       return t('Agent.Event.' + item.reasonCode);
     if (event === 'PreviousChangesReverted') return t('Agent.Event.PreviousChangesReverted');
-    if (['WaitingForExecutor', 'Running', 'CancelPending', 'Canceled', 'Failed', 'Completed', 'Unknown'].includes(event))
+    if (stateEvents.includes(event))
       return t('Agent.Execution.State.' + event);
-    return ['Accepted', 'ReturnedToTaskQueue', 'DispatchPending', 'WorkerAccepted', 'FinalizingResult', 'ResultAcknowledged',
+    return [agentState.accepted, 'ReturnedToTaskQueue', agentState.dispatchPending, agentState.workerAccepted,
+      'FinalizingResult', 'ResultAcknowledged',
       'RevisionSubmitted', 'ResultApproved', 'ApprovalInvalidated', 'DownstreamResultOutdated',
-      'CanceledBeforeDispatch', 'CodingProgress', 'QueueReceived', 'QueuePublicationPending'].includes(event)
+      'CanceledBeforeDispatch', codingProgressEvent, 'QueueReceived', 'QueuePublicationPending'].includes(event)
       ? t('Agent.Event.' + event) : event;
   }
   const columns: Column<AgentRunHistory>[] = [
@@ -375,7 +382,7 @@ export function AgentExecutionDetail() {
     { key: 'time', title: t('Agent.Execution.Time'), render: item => date(item.occurredAtUtc) },
     { key: 'revision', title: t('Agent.Execution.Revision'), render: item => item.stateRevision },
     { key: 'reason', title: t('Agent.Execution.Reason'), render: item =>
-      item.eventType === 'CodingProgress' ? progressLabel(item.reasonCode, t) : reasonLabel(item.reasonCode) },
+      item.eventType === codingProgressEvent ? progressLabel(item.reasonCode, t) : reasonLabel(item.reasonCode) },
   ];
   const linkedTaskId = data?.agentTaskId && agentStageIndex(run?.agentDefinitionKey) >= 0 ? data.agentTaskId : null;
 
@@ -393,7 +400,7 @@ export function AgentExecutionDetail() {
         [t('Agent.Execution.Started'), date(item.startedAtUtc)],
         [t('Agent.Execution.Completed'), date(item.completedAtUtc)],
       ]} />
-      {item.commandType === 'CodingCommand' && <DefinitionList items={[
+      {item.commandType === agentCommand.coding && <DefinitionList items={[
         [t('Agent.Command.Product'), item.productKeyName],
         [t('Agent.Command.Version'), item.productVersion],
         [t('Agent.Command.Task'), item.taskId],
@@ -438,12 +445,13 @@ export function AgentExecutionDetail() {
         {(status === 'Disconnected' || result.state === 'error') &&
           <Button onClick={() => { readAttempts.current = 0; live?.reconnect(); refresh(); }}>{t('Agent.Live.Reconnect')}</Button>}
       </div>}
+      {validId && result.state === 'error' && <StatusPanel kind="error" error={result.error} retry={refresh} />}
       {!validId ? <StatusPanel kind="empty" />
-        : result.state === 'error' ? <StatusPanel kind="error" error={result.error} retry={refresh} />
-        : !data || !run ? <StatusPanel kind="loading" /> : <>
+        : !data || !run ? result.state !== 'error' && <StatusPanel kind="loading" /> : <>
           {linkedTaskId ? <>
             <AgentTaskStages key={run.runId} current={data} taskId={linkedTaskId} currentActions={stopAction} refresh={refresh}
-              canStartStage={canPage(agentPages.command) && canAction(agentPages.command, agentActions.submit)}
+              canSubmit={canPage(agentPages.command) && canAction(agentPages.command, agentActions.submit)}
+              recovering={result.recovering}
               renderDetails={detail => <div className="grid gap-3">
                 {runMetadata(detail)}
                 {runInstructions(detail)}
@@ -455,7 +463,8 @@ export function AgentExecutionDetail() {
             {stopAction}
             {failure != null && <StatusPanel kind="error" error={failure} />}
           </PageGroup>}
-          {run.state === 'Completed' && run.commandType === 'CodingCommand' && run.agentDefinitionKey === 'DeveloperAgent' &&
+          {!result.recovering && run.state === agentState.completed && run.commandType === agentCommand.coding &&
+            run.agentDefinitionKey === agentRole.developer &&
             <CodingChanges key={run.runId} run={run} refresh={refresh}
               outdated={data.outdated || data.taskStages?.some(stage => stage.hasPendingRun)} />}
           {!linkedTaskId && <>

@@ -6,13 +6,14 @@ import { useResource } from '@/shared/resource';
 import { PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, Field, SelectField } from '@/shared/ui/primitives';
 import { agentRunPageSize, getAgentCommand, listAgentCommands, type CodingContext } from './agent-command-api';
+import { agentCommand, agentRole, agentState } from './agent-constants';
 import { agentPages } from './agent-permissions';
 
 import { CodingRepositorySelect } from './coding-repository-select';
 import type { useCodingRepositories } from './coding-repository-api';
 
 const previousRole: Record<string, string> = {
-  ArchitectAgent: 'AnalystAgent', DeveloperAgent: 'ArchitectAgent', TesterAgent: 'DeveloperAgent',
+  [agentRole.architect]: agentRole.analyst, [agentRole.developer]: agentRole.architect, [agentRole.tester]: agentRole.developer,
 };
 
 function safeKey(value: string) {
@@ -67,8 +68,8 @@ function PredecessorPicker({ role, context, disabled, onChange }: Props & { role
   }
 
   if (selected) {
-    const usable = run?.runId === selected && run.state === 'Completed' && run.agentDefinitionKey === role &&
-      run.commandType === 'CodingCommand' && run.productKeyName === context.productKeyName &&
+    const usable = run?.runId === selected && run.state === agentState.completed && run.agentDefinitionKey === role &&
+      run.commandType === agentCommand.coding && run.productKeyName === context.productKeyName &&
       run.productVersion === context.productVersion && run.taskId === context.taskId && data?.answer && data.resultId;
     return <div className="grid min-w-0 gap-2 text-sm">
       <span>{t('Agent.Command.Predecessor')} · {t('Agent.Command.' + role)} #{selected}</span>
@@ -84,8 +85,9 @@ function PredecessorPicker({ role, context, disabled, onChange }: Props & { role
   }
   if (page.state === 'error') return <StatusPanel kind="error" error={page.error} retry={page.refresh} />;
   const rows = page.state === 'ready' ? page.data : [];
-  const matches = rows.filter(run => run.commandType === 'CodingCommand' && run.agentDefinitionKey === role &&
-    run.state === 'Completed' && run.productKeyName === context.productKeyName && run.productVersion === context.productVersion &&
+  const matches = rows.filter(run => run.commandType === agentCommand.coding && run.agentDefinitionKey === role &&
+    run.state === agentState.completed &&
+    run.productKeyName === context.productKeyName && run.productVersion === context.productVersion &&
     run.taskId && (!context.taskId || context.taskId === run.taskId));
 
   function selectPredecessor(id: string) {
