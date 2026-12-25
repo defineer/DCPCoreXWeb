@@ -466,6 +466,7 @@ export function AgentExecutionDetail() {
           {!result.recovering && run.state === agentState.completed && run.commandType === agentCommand.coding &&
             run.agentDefinitionKey === agentRole.developer &&
             <CodingChanges key={run.runId} run={run} refresh={refresh}
+              developerRevision={data.latestDevelopment?.runId === run.runId ? data.latestDevelopment.assignmentRevision : undefined}
               outdated={data.outdated || data.taskStages?.some(stage => stage.hasPendingRun)} />}
           {!linkedTaskId && <>
             <CodexActivity detail={data} />

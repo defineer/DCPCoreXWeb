@@ -14,6 +14,7 @@ import { agentPages } from './agent-permissions';
 
 const stageNames = {
   [agentRole.analyst]: 'Analysis', [agentRole.architect]: 'Architecture', [agentRole.developer]: 'Development',
+  [agentRole.tester]: 'Testing',
 } as const;
 const runPath = (runId: string) => withQuery('/agentexecutiondetail', { runId });
 
@@ -39,7 +40,7 @@ export function AgentTaskOverview({ taskId, canSubmit, onStart, onClose }: {
         [t('Agent.Command.Version'), overview.task.productVersion],
         [t('Agent.Task.OriginalRequest'), <span className="whitespace-pre-wrap break-words">{overview.task.originalRequest}</span>],
       ]} />
-      <div className="grid min-w-0 gap-3 md:grid-cols-3">
+      <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {overview.stages.map(stage => <PageGroup key={stage.agentDefinitionKey}
           title={t('Agent.Task.Stage.' + stageNames[stage.agentDefinitionKey])}>
           {stage.hasPendingRun && <p role="status" className="text-sm">{t('Agent.Task.Unsettled')}</p>}

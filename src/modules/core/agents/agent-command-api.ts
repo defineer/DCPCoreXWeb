@@ -45,13 +45,34 @@ const stageReviewSchema = z.object({
 export type AgentStageReviewView = z.infer<typeof stageReviewSchema>;
 
 const taskStageSchema = z.object({
-  agentDefinitionKey: z.enum([agentRole.analyst, agentRole.architect, agentRole.developer]),
+  agentDefinitionKey: z.enum([agentRole.analyst, agentRole.architect, agentRole.developer, agentRole.tester]),
   latestRun: runSchema.nullish(),
   latestResult: stageResultSchema.nullish(),
   hasPendingRun: z.boolean().optional(),
 });
 
+const testingOptionsSchema = z.object({
+  executeExistingTests: z.boolean(), scope: z.enum(['Relevant', 'All']),
+  generateTests: z.boolean(), executeGeneratedTests: z.boolean(), additionalInstructions: z.string().nullish(),
+  previousRunId: unsignedId.nullish(),
+});
+export type TestingOptions = z.infer<typeof testingOptionsSchema>;
+
+const testExecutionSchema = z.object({
+  group: z.string(), suite: z.string(), name: z.string(), origin: z.enum(['Existing', 'Generated', 'Modified']),
+  status: z.enum(['Passed', 'Failed', 'Blocked', 'NotExecuted']), durationMs: z.number().nullish(), message: z.string().nullish(),
+});
+const testingResultSchema = z.object({
+  existing: z.string(), generation: z.string(), generated: z.string(), outcome: z.string(),
+  report: z.string(), revision: z.string(), generatedRevision: z.string().nullish(), generatedRunId: unsignedId.nullish(),
+  testCount: z.number(), failedCount: z.number(), tests: z.array(testExecutionSchema), findings: z.array(z.string()),
+  files: z.array(z.object({ path: z.string(), previousPath: z.string().nullish(), changeType: z.string() })),
+});
+export type TestingResult = z.infer<typeof testingResultSchema>;
+
 const detailSchema = z.object({
+  testingOptions: testingOptionsSchema.nullish(), testingResult: testingResultSchema.nullish(),
+  canGenerateTests: z.boolean().nullish(), availableTestRevision: z.string().nullish(),
   previousDevelopmentRunId: unsignedId.nullish(), revertPreviousChanges: z.boolean().optional(), revertRevision: z.string().nullish(),
   taskStages: z.array(taskStageSchema).optional(),
   run: runSchema,
@@ -145,6 +166,7 @@ export function saveAgentStageReview(http: HttpClientManager, body: {
 }
 
 export type CodingContext = {
+  testingOptions?: TestingOptions;
   previousDevelopmentRunId?: string;
   previousDevelopmentRevision?: string;
   revertPreviousChanges?: boolean;
@@ -179,9 +201,9 @@ export function listAgentCommands(http: HttpClientManager, beforeRunId: string |
   return http.json(beforeRunId ? withQuery(path, { beforeRunId }) : path, z.array(runSchema), { signal });
 }
 
-export function getAgentCommand(http: HttpClientManager, runId: string, signal: AbortSignal, historyCursor?: string) {
+export function getAgentCommand(http: HttpClientManager, runId: string, signal: AbortSignal, historyCursor?: string, includeTestingEvidence = false) {
   return http.json(withQuery(endpoint + 'getagentcommand', {
-    runId, ...(historyCursor ? { historyCursor } : {}),
+    runId, ...(historyCursor ? { historyCursor } : {}), ...(includeTestingEvidence ? { includeTestingEvidence: 'true' } : {}),
   }), detailSchema, { signal });
 }
 

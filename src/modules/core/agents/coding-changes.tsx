@@ -19,7 +19,9 @@ const actions = [
 
 type CodingAction = typeof actions[number];
 
-export function CodingChanges({ run, refresh, outdated }: { run: AgentRun; refresh: () => void; outdated?: boolean }) {
+export function CodingChanges({ run, refresh, outdated, developerRevision }: {
+  run: AgentRun; refresh: () => void; outdated?: boolean; developerRevision?: string | null;
+}) {
   const { http } = useSession();
   const { canAction } = useWorkspace();
   const { t, number } = useGlobalization();
@@ -30,6 +32,7 @@ export function CodingChanges({ run, refresh, outdated }: { run: AgentRun; refre
   const load = useCallback((signal: AbortSignal) => getCodingChanges(http, run.runId, signal), [http, run]);
   const result = useResource(load);
   const review = result.state === 'ready' ? result.data : undefined;
+  const includesTests = developerRevision && review && developerRevision !== review.assignmentRevision;
   const columns: Column<CodingChange>[] = [
     { key: 'file', title: t('Agent.Changes.File'), render: file =>
       <span className="whitespace-pre-wrap break-all">{file.previousPath ? file.previousPath + ' → ' : ''}{file.path}</span> },
@@ -42,8 +45,10 @@ export function CodingChanges({ run, refresh, outdated }: { run: AgentRun; refre
     setBusy(true);
     setFailure(undefined);
     try {
-      if (!await confirm({ message: t('Agent.Changes.' + label + 'Confirm', {
-        commit: review.assignmentRevision.slice(0, 12), branch: review.versionBranch, head: review.versionRevision.slice(0, 12),
+      const confirmation = includesTests && label === 'Merge' ? 'MergeTests' : label;
+      if (!await confirm({ message: t('Agent.Changes.' + confirmation + 'Confirm', {
+        commit: review.assignmentRevision.slice(0, 12), task: review.assignmentBranch,
+        branch: review.versionBranch, head: review.versionRevision.slice(0, 12),
       }), accept: t('Agent.Changes.' + label), reject: t('Cancel', undefined, 'Core') })) return;
       try {
         await reviewCodingAssignment(http, run, review, action);
@@ -66,7 +71,8 @@ export function CodingChanges({ run, refresh, outdated }: { run: AgentRun; refre
         <DefinitionList items={[
           [t('Agent.Changes.Task'), review.assignmentBranch],
           [t('Agent.Changes.Target'), review.versionBranch],
-          [t('Agent.Changes.Commit'), review.assignmentRevision],
+          ...(includesTests ? [[t('Agent.Task.TestRevision'), developerRevision] as [string, string]] : []),
+          [t(includesTests ? 'Agent.Changes.TestCommit' : 'Agent.Changes.Commit'), review.assignmentRevision],
           [t('Agent.Changes.Head'), review.versionRevision],
           [t('Agent.Changes.Approval'), t('Agent.Changes.' + review.approvalStatus)],
           [t('Agent.Changes.Status'), t('Agent.Changes.' + review.status)],

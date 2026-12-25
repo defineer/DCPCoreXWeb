@@ -11,9 +11,10 @@ const repositorySchema = z.object({
   displayName: z.string(),
   isActive: z.boolean(),
   isProvisioned: z.boolean(),
+  testRoots: z.array(z.string()).optional(),
 });
 export type CodingRepository = z.infer<typeof repositorySchema>;
-export type CodingRepositoryDraft = Pick<CodingRepository, 'productKeyName' | 'displayName' | 'isActive'>;
+export type CodingRepositoryDraft = Pick<CodingRepository, 'productKeyName' | 'displayName' | 'isActive' | 'testRoots'>;
 
 export const repositoryPages = { list: 'WebCodingRepositoryList', editor: 'WebCodingRepositoryEdit' };
 export const repositoryActions = { new: 'WebAddCodingRepository', edit: 'WebEditCodingRepository', save: 'WebSaveCodingRepository' };

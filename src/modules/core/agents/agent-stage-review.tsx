@@ -14,9 +14,10 @@ export function hasUnansweredQuestions(review?: AgentStageReviewView | null) {
   return review?.questions.some((question, index) => question.blocking && !review.answers[index]?.trim()) ?? false;
 }
 
-export function AgentStageReview({ runId, resultId, review, canEdit, approvalSlot, onBlocked, onSaved, onRevise }: {
+export function AgentStageReview({ runId, resultId, review, canEdit, testingFindings, approvalSlot, onBlocked, onSaved, onRevise }: {
   runId: string; resultId: string; review: AgentStageReviewView; canEdit: boolean;
   approvalSlot?: HTMLElement | null;
+  testingFindings?: string;
   onBlocked: (runId: string, blocked: boolean) => void;
   onSaved: (review: AgentStageReviewView) => void; onRevise?: (review: AgentStageReviewView) => void;
 }) {
@@ -143,6 +144,11 @@ export function AgentStageReview({ runId, resultId, review, canEdit, approvalSlo
           {t('Agent.StageReview.Latest', { value: review.feedback ?? '' })}
         </p>}
         {canEdit && <div className="flex flex-wrap gap-2">
+          {testingFindings && <Button disabled={pending || conflict || feedback.includes(testingFindings) ||
+            (feedback + '\n' + testingFindings).trim().length > 4000}
+            onClick={() => edit(base, answers, (feedback + '\n' + testingFindings).trim())}>
+            {t('Agent.Task.UseFindings')}
+          </Button>}
           <Button disabled={!feedbackDirty || pending || conflict} onClick={() => void save('feedback')}>
             {t('Agent.StageReview.Save')}
           </Button>
