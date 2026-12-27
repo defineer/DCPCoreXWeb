@@ -47,7 +47,7 @@ for (const canSave of [true, false]) {
   });
 }
 
-for (const mode of ['submit', 'stale', 'denied']) {
+for (const mode of ['submit', 'stale', 'denied', 'unconfirmed']) {
   test('Approved Testing to Deployment · ' + mode, async ({ page }) => {
     await mockApi(page, { customerId: 0, agentCommands: true,
       excludedGrants: mode === 'denied' ? ['WebSubmitAgentCommand'] : [] });
@@ -58,54 +58,70 @@ for (const mode of ['submit', 'stale', 'denied']) {
         resultId: String(index + 1).repeat(8) + '-1111-4111-8111-111111111111',
         assignmentRevision: index === 2 ? 'b'.repeat(40) : undefined } }));
     const [latestAnalysis, latestArchitecture, latestDevelopment] = stages.map(s => s.latestResult);
+    const planId = '55555555-1111-4111-8111-111111111111';
+    const executionId = '66666666-1111-4111-8111-111111111111';
+    let resolved = false;
     let submitted = 0;
     let currentVersion = version;
     await page.route('**/api/agent/getagentcommand?*', route => {
       const runId = new URL(route.request().url()).searchParams.get('runId')!;
-      const index = Number(runId) - 11;
+      const index = Math.min(Number(runId) - 11, 4);
+      const status = runId === '15' ? 'Planned' : mode === 'unconfirmed' ? 'Unconfirmed' : 'Failed';
+      const latestRun = submitted ? { runId: String(14 + submitted), state: 'Completed', stateRevision: '2',
+        agentDefinitionKey: roles[4], acceptedAtUtc: future, outcomeCode: 'Deployment' + status } : undefined;
       const previous = stages[index - 1]?.latestResult;
       return route.fulfill({ json: {
-        agentTaskId: taskId, taskStages: stages, latestAnalysis, latestArchitecture, latestDevelopment,
+        agentTaskId: taskId, taskStages: stages.map((s, i) => i === 4 ? { ...s, latestRun } : s), latestAnalysis, latestArchitecture, latestDevelopment,
         run: { runId, state: 'Completed', stateRevision: '2', commandType: 'CodingCommand', acceptedAtUtc: future,
           agentDefinitionKey: roles[index], productKeyName: 'Demo', productVersion: '1.0', taskId: '11',
-          outcomeCode: index === 4 ? 'DeploymentFailed' : 'Completed' },
-        resultId: stages[index].latestResult?.resultId, history: [],
+          outcomeCode: index === 4 ? 'Deployment' + status : 'Completed' },
+        resultId: index === 4 ? (runId === '15' ? planId : executionId) : stages[index].latestResult?.resultId, history: [],
         revision: index === 3 ? latestDevelopment?.assignmentRevision : commit,
         predecessorRunId: previous?.runId, predecessorResultId: previous?.resultId,
         predecessorApprovalId: previous && String(index * 10),
-        stageReview: index < 4 ? { reviewId: String((index + 1) * 10), approved: true, answers: [], questions: [] } : null,
+        stageReview: index < 4 ? { reviewId: String((index + 1) * 10), approved: true, answers: [], questions: [] }
+          : resolved ? { reviewId: '50', answers: [], questions: [], deploymentResolution: 'Failed', feedback: 'Log 123' } : null,
         answer: index === 3 ? 'header\n'.repeat(8) + 'Approved\nTesting: Passed' : 'Done',
         testedRevision: index === 3 ? commit : null, deploymentVersion: currentVersion,
-        deploymentChoices: [{ name: 'Internal', environment: 'QA', components: ['DCPCoreXWeb'], actions: ['PUBLISH'] }],
+        deploymentChoices: [{ unresolved: mode === 'unconfirmed' && submitted === 2 && !resolved, name: 'Internal', environment: 'QA', components: ['DCPCoreXWeb'], actions: ['PUBLISH'] }],
         deploymentResult: index === 4 ? { target: 'Internal', environment: 'QA', release: 'R1', revision: commit,
-          status: 'Failed', actions: ['PUBLISH'], components: ['DCPCoreXWeb'], exitCode: 1, operations: ['PUBLISH/Failed'] } : null,
+          status, actions: ['PUBLISH'], components: ['DCPCoreXWeb'], settingsVersion: version,
+          advice: runId === '15' ? 'Review host dependencies' : 'Inspect the host log',
+          ...(status === 'Failed' ? { exitCode: 1, failure: 'OperationFailedException (17)', operations: ['PUBLISH/Failed'] } : {}) } : null,
       } });
     });
     await page.route('**/api/agent/submitagentcommand', route => {
       submitted++;
       const body = route.request().postDataJSON();
-      expect(body).toMatchObject({ agentDefinitionKey: 'DeployerAgent', instructions: 'DEPLOY Internal R1',
+      expect(body).toMatchObject({ agentDefinitionKey: 'DeployerAgent', instructions:
+        submitted === 1 ? 'PLAN Internal R1' : 'DEPLOY Internal R1 ' + planId,
         taskContext: { agentTaskId: taskId, predecessorRunId: '14', predecessorApprovalId: '40',
           predecessorResultId: stages[3].latestResult?.resultId, revision: commit, deploymentVersion: version } });
       if (mode === 'stale') {
         currentVersion = 'b'.repeat(64);
         return route.fulfill({ status: 409, json: { message: 'Changed' } });
       }
-      return route.fulfill({ json: { runId: '15', state: 'Accepted', stateRevision: '1', acceptedAtUtc: future } });
+      return route.fulfill({ json: { runId: String(14 + submitted), state: 'Accepted', stateRevision: '1', acceptedAtUtc: future } });
+    });
+    await page.route('**/api/agent/saveagentstagereview', route => {
+      expect(route.request().postDataJSON()).toMatchObject({ runId: '16', resultId: executionId,
+        deploymentResolution: 'Failed', feedback: 'Log 123' });
+      resolved = true;
+      return route.fulfill({ json: { reviewId: '50', questions: [], answers: [], deploymentResolution: 'Failed' } });
     });
     await page.goto('/agentexecutiondetail?runId=14');
     await page.getByRole('tab', { name: 'Deployment' }).click();
-    const deploy = page.getByRole('button', { name: 'Deploy', exact: true });
+    const deploy = page.getByRole('button', { name: 'Prepare plan', exact: true });
     if (mode === 'denied') {
       await expect(deploy).toHaveCount(0);
       return;
     }
     await deploy.click();
-    const dialog = page.getByRole('dialog', { name: 'Confirm deployment' });
+    const dialog = page.getByRole('dialog', { name: 'Prepare plan' });
     await expect(dialog).toContainText(commit);
     await dialog.getByLabel('Target profile').selectOption('Internal');
     await dialog.getByLabel('Release', { exact: true }).fill('R1');
-    const confirm = dialog.getByRole('button', { name: 'Confirm deployment' });
+    const confirm = dialog.getByRole('button', { name: 'Prepare plan' });
     for (const size of responsiveSizes) {
       await page.setViewportSize(size);
       await confirm.scrollIntoViewIfNeeded();
@@ -117,9 +133,30 @@ for (const mode of ['submit', 'stale', 'denied']) {
       await expect(dialog).toContainText('Close this dialog');
       await expect(confirm).toBeDisabled();
     } else {
-      await expect(page.getByRole('heading', { name: /Deployment outcome/ }).or(
-        page.getByRole('status').filter({ hasText: 'Deployment outcome' }))).toContainText('Deployment failed');
+      await expect(page.getByText('Review host dependencies')).toBeVisible();
+      expect(submitted).toBe(1);
+      await page.getByRole('button', { name: 'Deploy', exact: true }).click();
+      const authorization = page.getByRole('dialog', { name: 'Confirm deployment' });
+      await expect(authorization.getByLabel('Target profile')).toBeDisabled();
+      await expect(authorization.getByLabel('Release', { exact: true })).toHaveAttribute('readonly', '');
+      await authorization.getByRole('button', { name: 'Confirm deployment' }).click();
+      await expect(page.getByText('Inspect the host log')).toBeVisible();
+      if (mode === 'unconfirmed') {
+        await deploy.click();
+        await dialog.getByLabel('Target profile').selectOption('Internal');
+        await expect(dialog).toContainText('This target is blocked');
+        await expect(confirm).toBeDisabled();
+        await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+        await page.getByLabel('Verified outcome').selectOption('Failed');
+        await expect(page.getByRole('button', { name: 'Record outcome' })).toBeDisabled();
+        await page.getByLabel(/Evidence or reference/).fill('Log 123');
+        await page.getByRole('button', { name: 'Record outcome' }).click();
+        await expect(page.getByText('Log 123')).toBeVisible();
+      } else {
+        await expect(page.getByText('OperationFailedException (17)', { exact: false })).toBeVisible();
+        await expect(page.getByRole('status').filter({ hasText: 'Deployment outcome' })).toContainText('Deployment failed');
+      }
     }
-    expect(submitted).toBe(1);
+    expect(submitted).toBe(mode === 'stale' ? 1 : 2);
   });
 }

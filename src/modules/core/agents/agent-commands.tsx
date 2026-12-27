@@ -376,7 +376,7 @@ export function AgentExecutionDetail() {
       return t('Agent.Execution.State.' + event);
     return [agentState.accepted, 'ReturnedToTaskQueue', agentState.dispatchPending, agentState.workerAccepted,
       'FinalizingResult', 'ResultAcknowledged',
-      'RevisionSubmitted', 'ResultApproved', 'ApprovalInvalidated', 'DownstreamResultOutdated',
+      'RevisionSubmitted', 'ResultApproved', 'DeploymentResolved', 'ApprovalInvalidated', 'DownstreamResultOutdated',
       'CanceledBeforeDispatch', codingProgressEvent, 'QueueReceived', 'QueuePublicationPending'].includes(event)
       ? t('Agent.Event.' + event) : event;
   }

@@ -381,7 +381,8 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
           {selected === 3 && explorerRun && <Button onClick={() => setExplorer(explorerRun)}>{t('Testing.Explore')}</Button>}
           {selected === 3 && testing?.answer && currentTesting && (verdict === 'Failed' || verdict === 'Blocked' || !verdict) && canGenerate &&
             <Button onClick={() => setSelected(2)}>{t('Agent.Task.ReturnDevelopment')}</Button>}
-          {deploying && canSubmit && testing && <DeployDialog testing={testing} blocked={deployBlocked} refresh={refresh} />}
+          {deploying && canSubmit && testing && <DeployDialog testing={testing} blocked={deployBlocked} refresh={refresh}
+            plan={deployed} outdated={!!outdated[selected] || attempt?.runId !== deployed?.run.runId} />}
           <span className="contents" ref={setApprovalSlot} />
           {detail && <Button onClick={() => setDetailsOpen(true)}>{t('Common.Details')}</Button>}
           {selected === currentStage && currentActions}
@@ -466,7 +467,7 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
           })} />
           {detail.appliedStageReview.feedback && <p className="whitespace-pre-wrap break-words">{detail.appliedStageReview.feedback}</p>}
         </details>}
-        {detail ? deploying ? <DeploymentResult detail={detail} /> : detail.answer
+        {detail ? deploying ? <DeploymentResult key={detail.run.runId} detail={detail} resolve={canStartStage ? refresh : undefined} /> : detail.answer
           ? <div className="whitespace-pre-wrap break-words text-sm">{detail.testingResult?.report ?? detail.answer}</div>
           : <p className="text-sm text-muted-foreground">{t(activeAgentStates.has(detail.run.state)
             ? 'Agent.Execution.NoAnswer' : 'Agent.Execution.AnswerUnavailable')}</p>
