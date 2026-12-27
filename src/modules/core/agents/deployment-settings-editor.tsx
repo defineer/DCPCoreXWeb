@@ -123,7 +123,8 @@ export function DeploymentSettings({ value, change, disabled, error }: {
                     onChange={on => set({ serviceProfiles: entry(target.serviceProfiles, name, on ? { updateExisting: false } : undefined) })} />
                   {service && <>
                     {(['readinessUrl', 'executable', 'identity', 'startup'] as const).map(key => <Field key={key}
-                      label={label(key)} value={service[key] ?? ''} onChange={v =>
+                      label={label(key === 'readinessUrl' && actions.includes('REGISTER') ? 'OptionalReadiness' : key)}
+                      value={service[key] ?? ''} onChange={v =>
                         set({ serviceProfiles: entry(target.serviceProfiles, name, { ...service, [key]: v || null }) })} />)}
                     <CheckField label={label('UpdateExisting')} value={service.updateExisting} onChange={updateExisting =>
                       set({ serviceProfiles: entry(target.serviceProfiles, name, { ...service, updateExisting }) })} />

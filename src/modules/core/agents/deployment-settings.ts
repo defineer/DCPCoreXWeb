@@ -91,7 +91,7 @@ export function deploymentError({ definition: d, profiles }: Deployment) {
           !identifier(t.serviceNames[name] ?? '') || t.serviceNames[name].startsWith('-'))) return 'MissingService';
       if (has('REGISTER') && (!service?.executable || !service.identity ||
         !['Automatic', 'Manual'].includes(service.startup ?? '') || !t.timeoutSeconds)) return 'MissingRegistration';
-      if ((has('RESTART') || (has('START') && Object.keys(t.serviceProfiles).length)) &&
+      if ((has('RESTART') || (has('START') && !has('REGISTER') && Object.keys(t.serviceProfiles).length)) &&
         (!service?.readinessUrl || !t.timeoutSeconds)) return 'MissingReadiness';
       if (has('MIGRATE', 'INSPECT') && d.migrationDomains[name]?.length && !t.migration) return 'InvalidMigration';
     }

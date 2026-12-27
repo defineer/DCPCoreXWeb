@@ -51,6 +51,7 @@
   "Agent.Deploy.serviceNames": "Servis adı",
   "Agent.Deploy.ServiceOptions": "Servisi yapılandır",
   "Agent.Deploy.readinessUrl": "Hazır olma adresi",
+  "Agent.Deploy.OptionalReadiness": "Hazır olma adresi (isteğe bağlı)",
   "Agent.Deploy.executable": "Çalıştırılabilir dosya",
   "Agent.Deploy.identity": "Servis kimliği",
   "Agent.Deploy.startup": "Başlangıç (Automatic veya Manual)",

@@ -51,6 +51,7 @@
   "Agent.Deploy.serviceNames": "Service name",
   "Agent.Deploy.ServiceOptions": "Configure service",
   "Agent.Deploy.readinessUrl": "Readiness URL",
+  "Agent.Deploy.OptionalReadiness": "Readiness URL (optional)",
   "Agent.Deploy.executable": "Executable",
   "Agent.Deploy.identity": "Service identity",
   "Agent.Deploy.startup": "Startup (Automatic or Manual)",
