@@ -19,12 +19,7 @@ http {
 
 @WEB_HOST_MAP@
 @VITE_UPGRADE_MAP@
-    server {
-        listen @BIND@@HTTP_PORT@;
-        server_name @HOST@;
-        return 308 https://@HOST@@HTTPS_SUFFIX@$request_uri;
-    }
-
+@HTTP_REDIRECT@
     server {
         listen @BIND@@HTTPS_PORT@ ssl;
         server_name @HOST@;

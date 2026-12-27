@@ -31,11 +31,11 @@ function quoted(path) {
   if (/["\r\n$]/.test(value)) throw new Error('Unsupported character in an NGINX path.');
   return '"' + value + '"';
 }
-const https = port(process.env.DCP_HTTPS_PORT, 443);
-const http = port(process.env.DCP_HTTP_PORT, 80);
-if (http === https) throw new Error('Use different HTTP and HTTPS ports.');
 const bind = process.env.DCP_NGINX_BIND ?? '';
 if (bind && bind !== '127.0.0.1') throw new Error('DCP_NGINX_BIND may be set to 127.0.0.1 for local verification.');
+const https = port(process.env.DCP_HTTPS_PORT, bind ? 18443 : 443);
+const http = bind ? null : port(process.env.DCP_HTTP_PORT, 80);
+if (http === https) throw new Error('Use different HTTP and HTTPS ports.');
 const mimeTypes = process.env.DCP_NGINX_MIME ? resolve(process.env.DCP_NGINX_MIME) : 'conf/mime.types';
 const webHostCertificate = process.env.DCP_WEB_HOST_CERT;
 const webHostMap = webHostCertificate ? [
@@ -95,10 +95,19 @@ const uiLocations = viteDevelopment ? [
   '        location / { try_files $uri $uri/ /index.html; }',
 ].join('\n');
 
+const httpRedirect = http ? [
+  '    server {',
+  '        listen ' + http + ';',
+  '        server_name ' + host + ';',
+  '        return 308 https://' + httpsAuthority + '$request_uri;',
+  '    }',
+  '',
+].join('\n') : '';
+
 const settings = {
   VITE_UPGRADE_MAP: viteUpgradeMap, VITE_SCRIPT_HASHES: viteScriptHashes, UI_LOCATIONS: uiLocations,
   VITE_CONNECT_SOURCE: ' wss://' + httpsAuthority,
-  HOST: host, BIND: bind ? bind + ':' : '', HTTP_PORT: http, HTTPS_PORT: https, HTTPS_SUFFIX: https === '443' ? '' : ':' + https,
+  HOST: host, BIND: bind ? bind + ':' : '', HTTP_REDIRECT: httpRedirect, HTTPS_PORT: https, HTTPS_SUFFIX: https === '443' ? '' : ':' + https,
   DIST: quoted(resolve('dist')), CERTIFICATE: quoted(certificate), PRIVATE_KEY: quoted(privateKey),
   UPSTREAM: upstream.origin, MIME_TYPES: quoted(mimeTypes),
   WEB_HOST_MAP: webHostMap, WEB_HOST_TLS: webHostTls, API_DESTINATION: webHostCertificate ? '$browser_api_upstream' : '$api_upstream',
