@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { withQuery, type HttpClientManager } from '@/shared/http';
 import { documentVersionPin, type DocumentVersionPin } from '@/shared/document-operations';
-import { agentCommand, agentRole, agentState } from './agent-constants';
+import { agentCommand, agentState, stageNames } from './agent-constants';
 
 const activeStates = [agentState.accepted, agentState.waitingForExecutor, agentState.dispatchPending,
   agentState.workerAccepted, agentState.running] as const;
@@ -45,7 +45,7 @@ const stageReviewSchema = z.object({
 export type AgentStageReviewView = z.infer<typeof stageReviewSchema>;
 
 const taskStageSchema = z.object({
-  agentDefinitionKey: z.enum([agentRole.analyst, agentRole.architect, agentRole.developer, agentRole.tester]),
+  agentDefinitionKey: z.enum(Object.keys(stageNames) as (keyof typeof stageNames)[]),
   latestRun: runSchema.nullish(),
   latestResult: stageResultSchema.nullish(),
   hasPendingRun: z.boolean().optional(),
@@ -71,6 +71,15 @@ const testingResultSchema = z.object({
 export type TestingResult = z.infer<typeof testingResultSchema>;
 
 const detailSchema = z.object({
+  deploymentResult: z.object({
+    target: z.string(), environment: z.string(), release: z.string(), revision: z.string(), status: z.string(),
+    components: z.array(z.string()), actions: z.array(z.string()), deploymentRunId: z.string().nullish(),
+    exitCode: z.number().nullish(), operations: z.array(z.string()).nullish(), partialInstallation: z.boolean().nullish(),
+  }).nullish(),
+  deploymentChoices: z.array(z.object({
+    name: z.string(), environment: z.string(), components: z.array(z.string()), actions: z.array(z.string()),
+  })).nullish(),
+  deploymentVersion: z.string().nullish(), testedRevision: z.string().nullish(),
   testingOptions: testingOptionsSchema.nullish(), testingResult: testingResultSchema.nullish(),
   canGenerateTests: z.boolean().nullish(), availableTestRevision: z.string().nullish(),
   previousDevelopmentRunId: unsignedId.nullish(), revertPreviousChanges: z.boolean().optional(), revertRevision: z.string().nullish(),
@@ -166,6 +175,7 @@ export function saveAgentStageReview(http: HttpClientManager, body: {
 }
 
 export type CodingContext = {
+  deploymentVersion?: string;
   testingOptions?: TestingOptions;
   previousDevelopmentRunId?: string;
   previousDevelopmentRevision?: string;

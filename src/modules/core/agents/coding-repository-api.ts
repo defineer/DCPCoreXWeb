@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { useSession } from '@/app/session';
 import { withQuery, type HttpClientManager } from '@/shared/http';
 import { useResource } from '@/shared/resource';
+import { deploymentSchema } from './deployment-settings';
 
 const endpoint = '/api/agent/';
 const repositorySchema = z.object({
@@ -12,9 +13,11 @@ const repositorySchema = z.object({
   isActive: z.boolean(),
   isProvisioned: z.boolean(),
   testRoots: z.array(z.string()).optional(),
+  deployment: deploymentSchema.nullish(),
+  deploymentVersion: z.string().nullish(),
 });
 export type CodingRepository = z.infer<typeof repositorySchema>;
-export type CodingRepositoryDraft = Pick<CodingRepository, 'productKeyName' | 'displayName' | 'isActive' | 'testRoots'>;
+export type CodingRepositoryDraft = Pick<CodingRepository, 'productKeyName' | 'displayName' | 'isActive' | 'testRoots' | 'deployment' | 'deploymentVersion'>;
 
 export const repositoryPages = { list: 'WebCodingRepositoryList', editor: 'WebCodingRepositoryEdit' };
 export const repositoryActions = { new: 'WebAddCodingRepository', edit: 'WebEditCodingRepository', save: 'WebSaveCodingRepository' };

@@ -32,6 +32,8 @@ export function CodingRepositoryList() {
   const columns = [
     { key: 'key', title: t('Agent.Repository.Key'), render: (row: CodingRepository) => row.productKeyName },
     { key: 'name', title: t('Agent.Repository.Name'), render: (row: CodingRepository) => row.displayName },
+    { key: 'deployment', title: t('Agent.Task.Stage.Deployment'), render: (row: CodingRepository) =>
+      t(row.deployment?.profiles.length ? 'Agent.Deploy.Configured' : 'Agent.Deploy.NotConfigured') },
     { key: 'status', title: t('Common.Status'), render: (row: CodingRepository) =>
       t(row.isActive ? 'Common.Active' : 'Agent.Repository.Disabled') },
   ];

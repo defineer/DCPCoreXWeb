@@ -1,3 +1,6 @@
+import { useDialogManager } from '@/shared/ui/dialog-manager';
+import { DeploymentSettings } from './deployment-settings-editor';
+import { deploymentError, emptyDeployment } from './deployment-settings';
 import { useSession } from '@/app/session';
 import { useWorkspace } from '@/app/workspace';
 import { useEditForm } from '@/shared/forms';
@@ -18,7 +21,9 @@ export function CodingRepositoryEdit({ repository, onClose, onSaved }: {
   const { http } = useSession();
   const { canAction, canPage } = useWorkspace();
   const { t, error } = useGlobalization();
+  const confirm = useDialogManager();
   const form = useEditForm({
+    deployment: repository?.deployment ?? emptyDeployment(),
     productKeyName: repository?.productKeyName ?? '',
     displayName: repository?.displayName ?? '',
     isActive: repository?.isActive ?? false,
@@ -29,16 +34,30 @@ export function CodingRepositoryEdit({ repository, onClose, onSaved }: {
   const disabled = readOnly || form.pending;
 
   async function submit() {
-    if (readOnly) return;
+    if (disabled) return;
+    const changedDeployment = form.isModified('deployment');
+    const clearing = changedDeployment && !form.values.deployment.profiles.length;
+    if (clearing && !repository?.deployment?.profiles.length) {
+      toast.error(t('Agent.Deploy.NeedProfile'));
+      return;
+    }
+    if (clearing && !await confirm({ message: t('Agent.Deploy.Clear'), accept: t('Agent.Deploy.Disable'),
+      reject: t('Common.Continue') })) return;
+    const problem = changedDeployment && deploymentError(form.values.deployment);
     const testRoots = form.values.testRoots.split(/\r?\n/).map(path => path.trim()).filter(Boolean);
     await form.submit(snapshot => ({
+      ...(problem && { deployment: t('Agent.Deploy.' + problem) }),
       ...(!snapshot.productKeyName.trim() && { productKeyName: t('Common.Required') }),
       ...(!snapshot.displayName.trim() && { displayName: t('Common.Required') }),
       ...(!testRoots.every(validRoot) && { testRoots: t('Agent.Repository.InvalidRoot') }),
       ...(new Set(testRoots).size !== testRoots.length && { testRoots: t('Agent.Repository.DuplicateRoot') }),
     }), async snapshot => {
       const changed = !repository || snapshot.testRoots !== (repository.testRoots?.join('\n') ?? '');
-      await saveCodingRepository(http, { ...snapshot, testRoots: changed ? testRoots : undefined }, repository?.id);
+      await saveCodingRepository(http, {
+        ...snapshot, testRoots: changed ? testRoots : undefined,
+        deployment: changedDeployment ? snapshot.deployment : undefined,
+        deploymentVersion: changedDeployment ? repository?.deploymentVersion : undefined,
+      }, repository?.id);
       return snapshot;
     }, failure => toast.error(error(failure, true)), () => {
       toast.success(t('Common.Saved'));
@@ -68,6 +87,8 @@ export function CodingRepositoryEdit({ repository, onClose, onSaved }: {
           readOnly={disabled} error={form.errors.testRoots} onChange={value => form.change('testRoots', value)} />
         <p className="text-sm text-muted-foreground">{t('Agent.Repository.RootHint')}</p>
       </FormGroup>}
+      <DeploymentSettings disabled={disabled} value={form.values.deployment} change={v => form.change('deployment', v)}
+        error={form.errors.deployment} />
       <FormGroup title={t('Common.Status')}>
         <CheckField label={t('Common.Active')} value={form.values.isActive}
           disabled={disabled || (!repository?.isProvisioned && !form.values.isActive)}

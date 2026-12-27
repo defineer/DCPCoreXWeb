@@ -3,7 +3,7 @@ import type { AgentCommandDetail, AgentRunHistory } from './agent-command-api';
 import { agentCommand, agentState, codingProgressEvent } from './agent-constants';
 
 const milestones = new Set([
-  'PreparingWorkspace', 'ProviderStarting', 'ReviewingChanges', 'CodexTurnStarted', 'CodexPlanUpdated',
+  'DeploymentAuthorized', 'PreparingWorkspace', 'ProviderStarting', 'ReviewingChanges', 'CodexTurnStarted', 'CodexPlanUpdated',
   'CodexChecking', 'CodexInspecting', 'CodexWorking', 'CodexProgress', 'CodexRetrying', 'CodexActivityLimited',
 ]);
 const errors = new Set(['CodexAdditionalFailure', 'CodexTurnError', 'CodexProviderError', 'CodexIdleTimeout', 'CodexMissingAnswer']);

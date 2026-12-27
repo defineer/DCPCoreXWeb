@@ -8,21 +8,16 @@ import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, CheckField, Modal } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
 import { activeAgentStates, createRunHistoryLoader, submitAgentCommand, type AgentCommandDetail, type AgentStageReviewView, type TestingOptions } from './agent-command-api';
-import { agentCommand, agentRole, agentState, agentReason } from './agent-constants';
+import { agentCommand, agentRole, agentState, agentReason, stages } from './agent-constants';
 
+import { DeploymentResult, RunStatus } from './deployment-result';
+import { DeployDialog } from './deploy-dialog';
 import { StartTesting } from './start-testing';
 import { TestingResultExplorer, TestingSummary } from './testing-result-explorer';
 import { CodexActivity } from './codex-activity';
 import { AgentStageAttachments } from './agent-stage-attachments';
 import { AgentStageReview, hasUnansweredQuestions } from './agent-stage-review';
 import { useAgentDetailResource } from './use-agent-detail-resource';
-
-const stages = [
-  { key: 'Analysis', role: agentRole.analyst },
-  { key: 'Architecture', role: agentRole.architect },
-  { key: 'Development', role: agentRole.developer },
-  { key: 'Testing', role: agentRole.tester },
-] as const;
 
 export function agentStageIndex(role: string | null | undefined) {
   return stages.findIndex(stage => stage.role === role);
@@ -109,7 +104,8 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
     const current = item.stageReview;
     return saved && (!current || BigInt(saved.reviewId) >= BigInt(current.reviewId)) ? saved : current;
   };
-  const review = reviewFor(detail);
+  const deploying = stages[selected].role === agentRole.deployer;
+  const review = deploying ? undefined : reviewFor(detail);
   const analysis = stageDetail(0);
   const plan = stageDetail(1);
   const development = stageDetail(2);
@@ -130,7 +126,9 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
     testing.predecessorResultId !== current.latestDevelopment?.resultId ||
     testing.predecessorApprovalId !== reviewFor(development)?.reviewId ||
     testing.revision !== current.latestDevelopment?.assignmentRevision);
-  const outdated = [false, planOutdated, developmentOutdated, testingOutdated];
+  const deployed = current.run.agentDefinitionKey === agentRole.deployer ? current : undefined;
+  const outdated = [false, planOutdated, developmentOutdated, testingOutdated,
+    !!deployed && (deployed.outdated || testingOutdated || deployed.predecessorApprovalId !== reviewFor(testing)?.reviewId)];
   const planSource = latestAnalysis;
   const summaries = stages.map(stage => current.taskStages?.find(item => item.agentDefinitionKey === stage.role));
   const attempt = summaries[selected]?.latestRun;
@@ -162,7 +160,10 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
   const revisionIsCurrent = generateReviewId ? !developmentOutdated && development && reviewFor(development)?.reviewId === generateReviewId &&
     (!current.latestDevelopment || current.latestDevelopment.runId === development.run.runId) : true;
   const latestTesting = summaries[3]?.latestResult;
-  const latestResults = [latestAnalysis, latestArchitecture, previous, latestTesting];
+  const latestResults = summaries.map(stage => stage?.latestResult);
+  latestResults[0] = latestAnalysis;
+  latestResults[1] = latestArchitecture;
+  latestResults[2] = previous;
   const showTestAction = canStartStage && selected === 3 && !stageRunning;
   const canTest = canGenerate && !developmentOutdated && approved(development) &&
     !!previous?.assignmentRevision && development?.run.runId === previous.runId &&
@@ -176,8 +177,13 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
     latestTesting?.runId, current.availableTestRevision, current.canGenerateTests, reviewFor(testing)?.reviewId]);
   const explorerRun = testing?.run.runId ?? summaries[3]?.latestRun?.runId ?? latestTesting?.runId;
   const currentTesting = !!testing && !testingOutdated && testing.run.runId === latestTesting?.runId;
+  const deployBlocked = !canStartStage || checkingApprovals ? 'Refresh' :
+    summaries.some(stage => stage?.hasPendingRun) || stageRunning ? 'Pending' :
+    !currentTesting || verdict !== 'Passed' || !approved(testing) ||
+    testing?.stageReview?.reviewId !== reviewFor(testing)?.reviewId || !testing?.testedRevision ? 'Approval' :
+    !testing.deploymentVersion || !testing.deploymentChoices?.length ? 'NotConfigured' : '';
   const latest = latestResults[selected];
-  const canApprove = canStartStage && detail?.run.state === agentState.completed && !outdated[selected] &&
+  const canApprove = !deploying && canStartStage && detail?.run.state === agentState.completed && !outdated[selected] &&
     detail.run.runId === latest?.runId && detail.resultId === latest?.resultId &&
     (selected === 0 || (selected === 1 ? canDesign : selected === 2 ? canGenerate : canTest && verdict === 'Passed'));
   const draftIsCurrent = canGenerate && !summaries[2]?.hasPendingRun && generateDraft?.stageReview?.reviewId === reviewFor(plan)?.reviewId &&
@@ -375,6 +381,7 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
           {selected === 3 && explorerRun && <Button onClick={() => setExplorer(explorerRun)}>{t('Testing.Explore')}</Button>}
           {selected === 3 && testing?.answer && currentTesting && (verdict === 'Failed' || verdict === 'Blocked' || !verdict) && canGenerate &&
             <Button onClick={() => setSelected(2)}>{t('Agent.Task.ReturnDevelopment')}</Button>}
+          {deploying && canSubmit && testing && <DeployDialog testing={testing} blocked={deployBlocked} refresh={refresh} />}
           <span className="contents" ref={setApprovalSlot} />
           {detail && <Button onClick={() => setDetailsOpen(true)}>{t('Common.Details')}</Button>}
           {selected === currentStage && currentActions}
@@ -390,11 +397,12 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
           {testing?.testingResult && <TestingSummary result={testing.testingResult} />}
           {testing?.answer && !testing.testingResult && <strong role="status">{t('Agent.Task.Testing.' + (verdict ?? 'Blocked'))}</strong>}
         </>}
+        {deploying && canSubmit && deployBlocked && <p role="status">{t('Agent.Deploy.' + deployBlocked)}</p>}
         {detail && <CodexActivity detail={detail} />}
         {attempt && attempt.runId !== detail?.run.runId && <p className="break-words text-sm">
           <Link className="text-primary underline" to={withQuery('/agentexecutiondetail', { runId: attempt.runId })}>
             {t('Agent.Task.LatestAttempt')} #{attempt.runId}
-          </Link> · {t('Agent.Execution.State.' + attempt.state)}
+          </Link> · <RunStatus run={attempt} />
         </p>}
         {latest && latest.runId !== detail?.run.runId && latest.runId !== attempt?.runId &&
           <Link className="break-words text-sm text-primary underline" to={withQuery('/agentexecutiondetail', { runId: latest.runId })}>
@@ -434,10 +442,10 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
         {stages.map((_, index) => {
           const item = stageDetail(index);
           const stageReview = reviewFor(item);
-          if (!item?.resultId || !stageReview) return null;
+          if (stages[index].role === agentRole.deployer || !item?.resultId || !stageReview) return null;
           const currentResult = !outdated[index] && item.run.runId === latestResults[index]?.runId &&
             item.resultId === latestResults[index]?.resultId;
-          const canRevise = index !== 3 && currentResult && !summaries[index]?.hasPendingRun &&
+          const canRevise = stages[index].role !== agentRole.tester && currentResult && !summaries[index]?.hasPendingRun &&
             (index === 0 || (index === 1 ? canDesign : canGenerate));
           return <div key={item.run.runId + ':' + item.resultId} hidden={index !== selected}>
             <AgentStageReview runId={item.run.runId} resultId={item.resultId} review={stageReview} canEdit={canStartStage && currentResult}
@@ -445,7 +453,7 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
               onBlocked={onBlocked} approvalSlot={index === selected && canApprove ? approvalSlot : null}
               onSaved={saved => {
                 setSavedReviews(previous => ({ ...previous, [item.run.runId]: saved }));
-                if (index < currentStage) refresh();
+                if (index < currentStage || item.run.agentDefinitionKey === agentRole.tester) refresh();
               }}
               onRevise={index === selected && canRevise ? revise : undefined} />
           </div>;
@@ -458,7 +466,7 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
           })} />
           {detail.appliedStageReview.feedback && <p className="whitespace-pre-wrap break-words">{detail.appliedStageReview.feedback}</p>}
         </details>}
-        {detail ? detail.answer
+        {detail ? deploying ? <DeploymentResult detail={detail} /> : detail.answer
           ? <div className="whitespace-pre-wrap break-words text-sm">{detail.testingResult?.report ?? detail.answer}</div>
           : <p className="text-sm text-muted-foreground">{t(activeAgentStates.has(detail.run.state)
             ? 'Agent.Execution.NoAnswer' : 'Agent.Execution.AnswerUnavailable')}</p>

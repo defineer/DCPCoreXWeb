@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { DeploymentResult, RunStatus, deploymentReason } from './deployment-result';
 import { useSession } from '@/app/session';
 import { useWorkspace } from '@/app/workspace';
 import { formIsDirty } from '@/shared/forms';
@@ -203,7 +204,7 @@ function duration(run: AgentRun) {
 
 function useCommandLabels() {
   const { t } = useGlobalization();
-  return (key?: string | null) => key && [...specialists, agentRole.general, 'ConfiguredAICommand',
+  return (key?: string | null) => key && [...specialists, agentRole.deployer, agentRole.general, 'ConfiguredAICommand',
     agentCommand.coding, agentCommand.text].includes(key) ? t('Agent.Command.' + key) : key ?? '—';
 }
 
@@ -222,7 +223,7 @@ export function AgentExecutionList() {
   const label = useCommandLabels();
   const columns: Column<AgentRun>[] = [
     { key: 'id', title: t('Agent.Execution.Run'), render: run => run.runId },
-    { key: 'state', title: t('Status', undefined, 'Core'), render: run => t('Agent.Execution.State.' + run.state) },
+    { key: 'state', title: t('Status', undefined, 'Core'), render: run => <RunStatus run={run} /> },
     { key: 'type', title: t('Agent.Command.Type'), render: run => label(run.commandType) },
     { key: 'agent', title: t('Agent.Command.Agent'), render: run => label(run.agentDefinitionKey) },
     { key: 'product', title: t('Agent.Command.Product'), render: run => run.productKeyName ?? '—' },
@@ -354,6 +355,8 @@ export function AgentExecutionDetail() {
 
   const label = useCommandLabels();
   function reasonLabel(reason?: string | null) {
+    const deployment = deploymentReason(reason);
+    if (deployment) return t('Agent.Deploy.' + deployment);
     return reason && ['ExecutorCapacityUnavailable', agentReason.defaultExecutorInvalid, 'ExecutorAvailable',
       'ExecutorReplacedBeforeStart', 'AssignmentQueueExpired', 'AssignmentExpiredBeforeStart',
       agentReason.rejectedBeforeStart, 'AdmissionExpired'].includes(reason) ? t('Agent.Reason.' + reason) : reason ?? '—';
@@ -472,7 +475,7 @@ export function AgentExecutionDetail() {
             <CodexActivity detail={data} />
             {runInstructions(data)}
             <PageGroup title={t('Agent.Execution.Answer')}>
-              {data.answer ? <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-3 text-sm">
+              {run.agentDefinitionKey === agentRole.deployer ? <DeploymentResult detail={data} /> : data.answer ? <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-3 text-sm">
                 {data.answer}
               </div> : <p className="text-sm text-muted-foreground">
                 {t(inProgress ? 'Agent.Execution.NoAnswer' : 'Agent.Execution.AnswerUnavailable')}

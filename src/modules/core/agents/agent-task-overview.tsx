@@ -9,13 +9,10 @@ import { DataTable } from '@/shared/ui/data-table';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button } from '@/shared/ui/primitives';
 import { getAgentTaskOverview } from './agent-command-api';
-import { agentRole } from './agent-constants';
+import { agentRole, stageNames } from './agent-constants';
+import { RunStatus } from './deployment-result';
 import { agentPages } from './agent-permissions';
 
-const stageNames = {
-  [agentRole.analyst]: 'Analysis', [agentRole.architect]: 'Architecture', [agentRole.developer]: 'Development',
-  [agentRole.tester]: 'Testing',
-} as const;
 const runPath = (runId: string) => withQuery('/agentexecutiondetail', { runId });
 
 export function AgentTaskOverview({ taskId, canSubmit, onStart, onClose }: {
@@ -40,14 +37,14 @@ export function AgentTaskOverview({ taskId, canSubmit, onStart, onClose }: {
         [t('Agent.Command.Version'), overview.task.productVersion],
         [t('Agent.Task.OriginalRequest'), <span className="whitespace-pre-wrap break-words">{overview.task.originalRequest}</span>],
       ]} />
-      <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-5">
         {overview.stages.map(stage => <PageGroup key={stage.agentDefinitionKey}
           title={t('Agent.Task.Stage.' + stageNames[stage.agentDefinitionKey])}>
           {stage.hasPendingRun && <p role="status" className="text-sm">{t('Agent.Task.Unsettled')}</p>}
           {stage.latestRun ? <>
             <DefinitionList items={[
               [t('Agent.Task.LatestAttempt'), stage.latestRun.runId],
-              [t('Common.Status'), t('Agent.Execution.State.' + stage.latestRun.state)],
+              [t('Common.Status'), <RunStatus run={stage.latestRun} />],
             ]} />
             {canOpenExecution && <Link className="text-primary underline" to={runPath(stage.latestRun.runId)}>
               {t('Agent.Task.ViewRun')}
@@ -73,7 +70,7 @@ export function AgentTaskOverview({ taskId, canSubmit, onStart, onClose }: {
             const stage = overview.stages.find(item => item.agentDefinitionKey === run.agentDefinitionKey);
             return stage ? t('Agent.Task.Stage.' + stageNames[stage.agentDefinitionKey]) : '—';
           } },
-          { key: 'state', title: t('Common.Status'), render: run => t('Agent.Execution.State.' + run.state) },
+          { key: 'state', title: t('Common.Status'), render: run => <RunStatus run={run} /> },
           { key: 'accepted', title: t('Agent.Execution.Accepted'), render: run => date(run.acceptedAtUtc) },
         ]} />
         <div className="flex flex-wrap gap-2">
