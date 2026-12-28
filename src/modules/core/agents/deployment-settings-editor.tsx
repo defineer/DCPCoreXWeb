@@ -1,6 +1,6 @@
 import { useGlobalization } from '@/shared/globalization';
 import { Button, CheckField, Field, FormGroup, SelectField, TextAreaField } from '@/shared/ui/primitives';
-import { componentsOf, deploymentActions, emptyProfile, type Deployment, type Profile } from './deployment-settings';
+import { componentsOf, deploymentActions, emptyProfile, scriptActions, type Deployment, type Profile } from './deployment-settings';
 
 function update<T>(items: T[], index: number, value: T) {
   return items.map((item, i) => i === index ? value : item);
@@ -71,8 +71,9 @@ export function DeploymentSettings({ value, change, disabled, error }: {
       {d.scripts.map((script, i) => {
         const save = (patch: Partial<typeof script>) => define({ scripts: update(d.scripts, i, { ...script, ...patch }) });
         return <FormGroup key={i} title={label('Script') + ' ' + (i + 1)}>
-          <SelectField label={label('Action')} value={script.action} onChange={action => save({ action })}
-            options={['INSTALL', 'UPGRADE', 'VERIFY'].map(v => ({ value: v, label: label(v) }))} />
+          <SelectField label={label('Action')} value={scriptActions.includes(script.action) ? script.action : ''}
+            onChange={action => save({ action })} error={scriptActions.includes(script.action) ? undefined : label('InvalidScript')}
+            options={[{ value: '', label: '—' }, ...scriptActions.map(v => ({ value: v, label: label(v) }))]} />
           <SelectField label={label('Timing')} value={script.timing} onChange={timing => save({ timing })}
             options={['BEFORE', 'AFTER'].map(v => ({ value: v, label: label(v) }))} />
           {(['path', 'workingDirectory', 'sha256'] as const).map(key =>

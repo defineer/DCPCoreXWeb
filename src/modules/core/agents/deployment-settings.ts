@@ -35,8 +35,9 @@ const profile = z.object({
 export const deploymentSchema = z.object({ definition, profiles: z.array(profile) });
 export type Deployment = z.infer<typeof deploymentSchema>;
 export type Profile = Deployment['profiles'][number];
+export const scriptActions = ['INSTALL', 'VERIFY'];
 export const deploymentActions = ['VALIDATE', 'PUBLISH', 'ASSEMBLE', 'VERIFY', 'BACKUP', 'STOP', 'INSTALL',
-  'UPGRADE', 'COPYWINDOWSLOCAL', 'INSPECT', 'MIGRATE', 'REGISTER', 'START', 'RESTART'];
+  'COPYWINDOWSLOCAL', 'INSPECT', 'MIGRATE', 'REGISTER', 'START', 'RESTART'];
 
 export function componentsOf(definition: Deployment['definition']) {
   return [
@@ -63,7 +64,7 @@ export function deploymentError({ definition: d, profiles }: Deployment) {
   if ([d.dependencies, d.componentVersions, d.migrationDomains].some(map => !Object.keys(map).every(known)) ||
       Object.values(d.dependencies).some(deps => !deps.every(known)) ||
       Object.values(d.migrationDomains).some(domains => !domains.every(identifier))) return 'References';
-  if (d.scripts.some(s => !s.path.trim() || !s.workingDirectory.trim() || !/^[0-9a-f]{64}$/i.test(s.sha256) ||
+  if (d.scripts.some(s => !scriptActions.includes(s.action) || !s.path.trim() || !s.workingDirectory.trim() || !/^[0-9a-f]{64}$/i.test(s.sha256) ||
       s.arguments.some(a => !a.trim()))) return 'InvalidScript';
   if (!unique(profiles.map(p => p.target.name))) return 'Duplicate';
   for (const { target: t, actions, components } of profiles) {
@@ -77,13 +78,13 @@ export function deploymentError({ definition: d, profiles }: Deployment) {
     if (has('PUBLISH') && components.includes('DCPCoreXWeb') && components.length !== 1) return 'InvalidActions';
     if (has('ASSEMBLE') && (!d.configurationVersion || !components.includes('DCPCoreXWeb') ||
       components.length < 2 || !components.every(name => t.sourceReleases[name]))) return 'Sources';
-    if (has('PUBLISH', 'ASSEMBLE', 'VERIFY', 'INSTALL', 'UPGRADE', 'COPYWINDOWSLOCAL') && !t.publishPath?.trim())
+    if (has('PUBLISH', 'ASSEMBLE', 'VERIFY', 'INSTALL', 'COPYWINDOWSLOCAL') && !t.publishPath?.trim())
       return 'MissingPublish';
     for (const name of components) {
       const local = t.windowsLocalConfiguration;
       const root = name === 'WindowsFormApplication' ? local?.windowsFormApplication :
         name === 'BlazorWebApplication' ? local?.blazorWebApplication : name === 'DCPCoreXWeb' ? null : local?.services;
-      if (has('BACKUP', 'INSTALL', 'UPGRADE', 'COPYWINDOWSLOCAL', 'REGISTER') &&
+      if (has('BACKUP', 'INSTALL', 'COPYWINDOWSLOCAL', 'REGISTER') &&
         !t.destinations[name]?.trim() && !root?.path?.trim()) return 'MissingDestination';
       const service = t.serviceProfiles[name];
       if (has('REGISTER', 'STOP', 'START', 'RESTART') &&
