@@ -12,6 +12,7 @@ test('Testing pins the approved Developer commit and only offers approval for a 
     },
   }));
   const [latestAnalysis, latestArchitecture, latestDevelopment] = stages.map(stage => stage.latestResult);
+  let skipTestingReason = '';
   let verdict = '';
   let structured = false;
   const tester = { runId: '14', commandType: 'CodingCommand', state: 'Completed', stateRevision: '4',
@@ -29,6 +30,11 @@ test('Testing pins the approved Developer commit and only offers approval for a 
     const prior = stages[index - 1]?.latestResult;
     return route.fulfill({ json: {
       agentTaskId: '5', latestAnalysis, latestArchitecture, latestDevelopment,
+      canSkipTesting: index === 2 && verdict === 'Blocked' && !skipTestingReason,
+      ...(index === 2 && skipTestingReason && {
+        skippedRevision: latestDevelopment.assignmentRevision, deploymentVersion: 'd'.repeat(64),
+        deploymentChoices: [{ name: 'Web', environment: 'Development', components: ['Web'], actions: ['PUBLISH'] }],
+      }),
       taskStages: verdict ? stages : stages.slice(0, 3), canGenerateTests: true,
       availableTestRevision: structured ? 'c'.repeat(40) : undefined,
       testingResult: structured && index === 3 ? {
@@ -47,7 +53,8 @@ test('Testing pins the approved Developer commit and only offers approval for a 
       answer: index === 3 ? 'header\n'.repeat(8) + 'Checked the change.\nTesting: ' + verdict : 'Approved output',
       predecessorRunId: prior?.runId, predecessorResultId: prior?.resultId,
       predecessorApprovalId: prior && String(index * 10),
-      stageReview: { reviewId: index === 3 ? '0' : String((index + 1) * 10), questions: [], answers: [], approved: index !== 3 },
+      stageReview: index === 2 && skipTestingReason ? { reviewId: '31', questions: [], answers: [], approved: true, skipTestingReason }
+        : { reviewId: index === 3 ? '0' : String((index + 1) * 10), questions: [], answers: [], approved: index !== 3 },
     } });
   });
   await page.route('**/api/agent/submitagentcommand', route => {
@@ -103,6 +110,23 @@ test('Testing pins the approved Developer commit and only offers approval for a 
   await page.reload();
   await expect(page.getByText(/Testing blocked or missing/)).toBeVisible();
   await expect(approve).toHaveCount(0);
+  await page.route('**/api/agent/saveagentstagereview', route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ runId: '13', previousReviewId: '30', latestTestingRunId: '14', skipTestingReason: 'Label only' });
+    skipTestingReason = body.skipTestingReason;
+    return route.fulfill({ json: { reviewId: '31', questions: [], answers: [], approved: true, skipTestingReason } });
+  });
+  await page.getByRole('button', { name: 'Skip Testing' }).click();
+  const confirm = page.getByRole('button', { name: 'Confirm skip' });
+  await expect(confirm).toBeDisabled();
+  await page.getByLabel('Reason for skipping Testing').fill('Label only');
+  await confirm.click();
+  await expect(page.getByText('Testing skipped')).toBeVisible();
+  await page.getByRole('tab', { name: 'Deployment' }).click();
+  await page.getByRole('button', { name: 'Prepare plan' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Label only');
+  await expect(page.getByRole('dialog')).toContainText(latestDevelopment.assignmentRevision!);
+  skipTestingReason = '';
   verdict = 'Passed';
   await page.reload();
   await expect(approve).toBeEnabled();

@@ -5,9 +5,9 @@ import { useGlobalization } from '@/shared/globalization';
 import type { DocumentVersionPin } from '@/shared/document-operations';
 import { ApiFailure, withQuery } from '@/shared/http';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
-import { Button, CheckField, Modal } from '@/shared/ui/primitives';
+import { Button, CheckField, Modal, TextAreaField } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
-import { activeAgentStates, createRunHistoryLoader, submitAgentCommand, type AgentCommandDetail, type AgentStageReviewView, type TestingOptions } from './agent-command-api';
+import { activeAgentStates, createRunHistoryLoader, saveAgentStageReview, submitAgentCommand, type AgentCommandDetail, type AgentStageReviewView, type TestingOptions } from './agent-command-api';
 import { agentCommand, agentRole, agentState, agentReason, stages } from './agent-constants';
 
 import { DeploymentResult, RunStatus } from './deployment-result';
@@ -52,6 +52,7 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
   const [generatePins, setGeneratePins] = useState<readonly DocumentVersionPin[]>([]);
   const [generatePinsChanged, setGeneratePinsChanged] = useState(false);
   const [savedReviews, setSavedReviews] = useState<Record<string, AgentStageReviewView>>({});
+  const [skipDraft, setSkipDraft] = useState<{ scope: string; reason: string }>();
   const [submitting, setSubmitting] = useState(false);
   const [generationFailure, setGenerationFailure] = useState<unknown>();
   const submission = useRef<{ identity: string; key: string } | undefined>(undefined);
@@ -64,6 +65,8 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
     for (let index = currentStage - 1; index >= 0; index--) {
       if (!runId || !resultId) return { results: earlier, invalidAt: index };
       const source = await createRunHistoryLoader(http, runId)(signal);
+      // A skipped Testing stage has no new run. Deployment pins Development directly.
+      if (index === 3 && source.run.agentDefinitionKey === agentRole.developer) index--;
       if (source.agentTaskId !== taskId || source.run.runId !== runId ||
         source.run.state !== agentState.completed || source.resultId !== resultId ||
         source.run.agentDefinitionKey !== stages[index].role) {
@@ -127,8 +130,12 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
     testing.predecessorApprovalId !== reviewFor(development)?.reviewId ||
     testing.revision !== current.latestDevelopment?.assignmentRevision);
   const deployed = current.run.agentDefinitionKey === agentRole.deployer ? current : undefined;
-  const outdated = [false, planOutdated, developmentOutdated, testingOutdated,
-    !!deployed && (deployed.outdated || testingOutdated || deployed.predecessorApprovalId !== reviewFor(testing)?.reviewId)];
+  const skipped = !!development?.skippedRevision && development.skippedRevision === current.latestDevelopment?.assignmentRevision &&
+    !developmentOutdated && development.stageReview?.reviewId === reviewFor(development)?.reviewId;
+  const deploySource = skipped ? development : testing;
+  const outdated = [false, planOutdated, developmentOutdated, !skipped && testingOutdated,
+    !!deployed && (deployed.outdated || (!skipped && testingOutdated) ||
+      deployed.predecessorApprovalId !== reviewFor(deploySource)?.reviewId)];
   const planSource = latestAnalysis;
   const summaries = stages.map(stage => current.taskStages?.find(item => item.agentDefinitionKey === stage.role));
   const attempt = summaries[selected]?.latestRun;
@@ -177,11 +184,14 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
     latestTesting?.runId, current.availableTestRevision, current.canGenerateTests, reviewFor(testing)?.reviewId]);
   const explorerRun = testing?.run.runId ?? summaries[3]?.latestRun?.runId ?? latestTesting?.runId;
   const currentTesting = !!testing && !testingOutdated && testing.run.runId === latestTesting?.runId;
+  const canSkip = canTest && development?.canSkipTesting && !checkingApprovals &&
+    development.stageReview?.reviewId === reviewFor(development)?.reviewId && !summaries.some(stage => stage?.hasPendingRun);
+  const deployReady = skipped ? approved(development) : currentTesting && verdict === 'Passed' && approved(testing) &&
+    testing?.stageReview?.reviewId === reviewFor(testing)?.reviewId && !!testing?.testedRevision;
   const deployBlocked = !canStartStage || checkingApprovals ? 'Refresh' :
     summaries.some(stage => stage?.hasPendingRun) || stageRunning ? 'Pending' :
-    !currentTesting || verdict !== 'Passed' || !approved(testing) ||
-    testing?.stageReview?.reviewId !== reviewFor(testing)?.reviewId || !testing?.testedRevision ? 'Approval' :
-    !testing.deploymentVersion || !testing.deploymentChoices?.length ? 'NotConfigured' : '';
+    !deployReady ? 'Approval' :
+    !deploySource?.deploymentVersion || !deploySource.deploymentChoices?.length ? 'NotConfigured' : '';
   const latest = latestResults[selected];
   const canApprove = !deploying && canStartStage && detail?.run.state === agentState.completed && !outdated[selected] &&
     detail.run.runId === latest?.runId && detail.resultId === latest?.resultId &&
@@ -193,7 +203,7 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
     generateDraft.resultId === plan.resultId && generateDraft.revision === plan.revision && !!revisionIsCurrent;
   const invalidLink = earlier.state === 'ready' && earlier.data.invalidAt !== null && selected <= earlier.data.invalidAt;
   const priorResult = selected > 0 ? summaries[selected - 1]?.latestResult : undefined;
-  const needsSource = priorResult && priorResult.runId !== stageDetail(selected - 1)?.run.runId;
+  const needsSource = !(deploying && skipped) && priorResult && priorResult.runId !== stageDetail(selected - 1)?.run.runId;
   const stageLabel = (index: number) => t('Agent.Task.Stage.' + stages[index].key);
 
   function selectWithKeyboard(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -282,6 +292,28 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
     } finally {
       sending.current = false;
       setSubmitting(false);
+    }
+  }
+
+  async function skipTesting() {
+    if (!canSkip || sending.current || !development?.resultId || !development.stageReview ||
+      skipDraft?.scope !== testScope || !skipDraft.reason.trim()) return;
+    sending.current = true;
+    setSubmitting(true);
+    try {
+      await saveAgentStageReview(http, {
+        runId: development.run.runId, resultId: development.resultId, previousReviewId: development.stageReview.reviewId,
+        latestTestingRunId: summaries[3]?.latestRun?.runId ?? latestTesting?.runId ?? '0',
+        skipTestingReason: skipDraft.reason.trim(), answers: [], feedback: '',
+      });
+      setSelected(4);
+    } catch (error) {
+      toast.error(errorMessage(error, true));
+    } finally {
+      sending.current = false;
+      setSubmitting(false);
+      setSkipDraft(undefined);
+      refresh();
     }
   }
 
@@ -378,10 +410,13 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
             onClick={() => setTestingDraft(testScope)}>
             {t('Agent.Task.StartTesting')}
           </Button>}
+          {showTestAction && canSkip && <Button disabled={submitting} onClick={() => setSkipDraft({ scope: testScope, reason: '' })}>
+            {t('Agent.Task.SkipTesting')}
+          </Button>}
           {selected === 3 && explorerRun && <Button onClick={() => setExplorer(explorerRun)}>{t('Testing.Explore')}</Button>}
           {selected === 3 && testing?.answer && currentTesting && (verdict === 'Failed' || verdict === 'Blocked' || !verdict) && canGenerate &&
             <Button onClick={() => setSelected(2)}>{t('Agent.Task.ReturnDevelopment')}</Button>}
-          {deploying && canSubmit && testing && <DeployDialog testing={testing} blocked={deployBlocked} refresh={refresh}
+          {deploying && canSubmit && deploySource && <DeployDialog testing={deploySource} blocked={deployBlocked} refresh={refresh}
             plan={deployed} outdated={!!outdated[selected] || attempt?.runId !== deployed?.run.runId} />}
           <span className="contents" ref={setApprovalSlot} />
           {detail && <Button onClick={() => setDetailsOpen(true)}>{t('Common.Details')}</Button>}
@@ -391,12 +426,15 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
       <div className="grid gap-3 p-3">
         {detail?.run.state === agentState.waitingForExecutor && detail.run.outcomeCode === agentReason.defaultExecutorInvalid &&
           <p role="status" className="break-words text-sm">{t('Agent.Reason.' + agentReason.defaultExecutorInvalid)}</p>}
+        {(selected === 3 || deploying) && skipped && <p role="status" className="break-words text-sm">
+          <strong>{t('Agent.Event.TestingSkipped')}</strong> · {development?.stageReview?.skipTestingReason}
+        </p>}
         {selected === 3 && <>
           {(testing?.revision || canTest) && <p className="break-all text-sm">
             {t('Agent.Task.TestRevision')} · {testing?.revision ?? previous?.assignmentRevision}
           </p>}
-          {testing?.testingResult && <TestingSummary result={testing.testingResult} />}
-          {testing?.answer && !testing.testingResult && <strong role="status">{t('Agent.Task.Testing.' + (verdict ?? 'Blocked'))}</strong>}
+          {!skipped && testing?.testingResult && <TestingSummary result={testing.testingResult} />}
+          {!skipped && testing?.answer && !testing.testingResult && <strong role="status">{t('Agent.Task.Testing.' + (verdict ?? 'Blocked'))}</strong>}
         </>}
         {deploying && canSubmit && deployBlocked && <p role="status">{t('Agent.Deploy.' + deployBlocked)}</p>}
         {detail && <CodexActivity detail={detail} />}
@@ -481,6 +519,15 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
         canGenerate={current.canGenerateTests === true} pending={submitting} current={canTest && testingDraft === testScope}
         onClose={() => { if (!sending.current) setTestingDraft(undefined); }} onSubmit={options => void submitTesting(options)} />}
       {explorer && <TestingResultExplorer taskId={taskId} initialRunId={explorer} onClose={() => setExplorer(undefined)} />}
+      {skipDraft && canSkip && skipDraft.scope === testScope && <Modal title={t('Agent.Task.SkipTesting')}
+        onClose={() => { if (!sending.current) setSkipDraft(undefined); }}>
+        <div className="grid gap-3">
+          <p className="break-all">{t('Agent.Task.TestRevision')} · {previous?.assignmentRevision}</p>
+          <TextAreaField label={t('Agent.Task.SkipReason')} value={skipDraft.reason} maxLength={500} rows={3}
+            onChange={reason => setSkipDraft({ ...skipDraft, reason })} />
+          <Button disabled={submitting || !skipDraft.reason.trim()} onClick={skipTesting}>{t('Agent.Task.ConfirmSkip')}</Button>
+        </div>
+      </Modal>}
       {canKeepGenerate && generateDraft && <Modal title={t(generateReviewId ? 'Agent.StageReview.RequestRevision' : 'Agent.Task.Generate')} workspace
         onClose={() => { if (!sending.current) setGenerateDraft(undefined); }}>
         <div className="grid gap-3">

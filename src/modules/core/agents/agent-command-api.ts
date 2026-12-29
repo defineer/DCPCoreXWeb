@@ -35,7 +35,7 @@ const stageResultSchema = z.object({
   runId: unsignedId, resultId: z.string(), predecessorRunId: unsignedId.nullish(), predecessorApprovalId: unsignedId.nullish(),
 });
 const stageReviewSchema = z.object({
-  deploymentResolution: z.string().nullish(),
+  skipTestingReason: z.string().nullish(), deploymentResolution: z.string().nullish(),
   reviewId: unsignedId,
   approved: z.boolean().optional(),
   sourceRunId: unsignedId.optional(),
@@ -82,6 +82,7 @@ const detailSchema = z.object({
     unresolved: z.boolean().optional(),
     name: z.string(), environment: z.string(), components: z.array(z.string()), actions: z.array(z.string()),
   })).nullish(),
+  canSkipTesting: z.boolean().optional(), skippedRevision: z.string().nullish(),
   deploymentVersion: z.string().nullish(), testedRevision: z.string().nullish(),
   testingOptions: testingOptionsSchema.nullish(), testingResult: testingResultSchema.nullish(),
   canGenerateTests: z.boolean().nullish(), availableTestRevision: z.string().nullish(),
@@ -173,6 +174,7 @@ export function getAgentTask(http: HttpClientManager, agentTaskId: string, signa
 
 export function saveAgentStageReview(http: HttpClientManager, body: {
   runId: string; resultId: string; previousReviewId: string; answers: string[]; feedback: string; approve?: boolean; deploymentResolution?: string;
+  skipTestingReason?: string; latestTestingRunId?: string;
 }) {
   return http.json(endpoint + 'saveagentstagereview', stageReviewSchema, { method: 'POST', body });
 }
