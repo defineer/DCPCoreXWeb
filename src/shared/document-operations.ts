@@ -18,6 +18,7 @@ export const objectDocument = z.object({
   documentTypeName: z.string().nullish(),
   description: z.string().nullish(),
   isDeleted: z.boolean(),
+  isActive: z.boolean().optional(),
   latestVersionId: documentId.nullish(),
   versions: z.array(versionInfo).nullish(),
 });
@@ -30,6 +31,7 @@ export interface DocumentOperations {
   download(id: string, signal: AbortSignal, versionId?: string): Promise<{ blob: Blob; name?: string; mime: string }>;
   upload(file: File, signal: AbortSignal, documentObjectId?: string): Promise<void>;
   remove?(id: string, signal: AbortSignal): Promise<void>;
+  setActive?(id: string, active: boolean, signal: AbortSignal): Promise<void>;
 }
 
 export function objectDocumentOperations(http: HttpClientManager, objectType: string, objectId: string): DocumentOperations {

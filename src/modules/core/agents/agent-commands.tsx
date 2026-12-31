@@ -53,7 +53,7 @@ function AgentCommandCommonProperties({ draft, disabled, onChange }: {
     onChange(type === agentCommand.coding
       ? {
         type, instructions: draft.instructions, agent: agentRole.analyst,
-        context: { productKeyName: '', productVersion: '', taskId: '' },
+        context: { productKeyName: '', productVersion: '' },
       }
       : { type: agentCommand.text, instructions: draft.instructions });
   }
@@ -62,7 +62,7 @@ function AgentCommandCommonProperties({ draft, disabled, onChange }: {
     if (draft.type !== agentCommand.coding) return;
     onChange({
       ...draft, agent,
-      context: { ...draft.context, taskId: '', predecessorRunId: undefined, predecessorResultId: undefined },
+      context: { ...draft.context, agentTaskId: undefined, predecessorReviewId: undefined, baseRevision: undefined, predecessorRunId: undefined, predecessorResultId: undefined },
     });
   }
 
@@ -224,7 +224,7 @@ export function AgentExecutionList() {
   const columns: Column<AgentRun>[] = [
     { key: 'id', title: t('Agent.Execution.Run'), render: run => run.runId },
     { key: 'state', title: t('Status', undefined, 'Core'), render: run => <RunStatus run={run} /> },
-    { key: 'type', title: t('Agent.Command.Type'), render: run => label(run.commandType) },
+    { key: 'type', title: t('Agent.Command.Type'), render: run => label(run.agentTaskType) },
     { key: 'agent', title: t('Agent.Command.Agent'), render: run => label(run.agentDefinitionKey) },
     { key: 'product', title: t('Agent.Command.Product'), render: run => run.productKeyName ?? '—' },
     { key: 'version', title: t('Agent.Command.Version'), render: run => run.productVersion ?? '—' },
@@ -285,7 +285,7 @@ export function AgentExecutionDetail() {
   const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   const stopInProgress = useRef(false);
-  const canStop = !result.recovering && run != null && activeAgentStates.has(run.state) &&
+  const canStop = !result.recovering && run != null && run.codingStage !== 'Merge' && activeAgentStates.has(run.state) &&
     canAction(agentPages.detail, agentActions.stop) && !stopping;
   const inProgress = !!run && (activeAgentStates.has(run.state) || run.state === agentState.cancelPending);
   const refresh = result.refresh;
@@ -355,6 +355,7 @@ export function AgentExecutionDetail() {
 
   const label = useCommandLabels();
   function reasonLabel(reason?: string | null) {
+    if (reason === agentState.skipped) return t('Agent.Execution.State.Skipped');
     const deployment = deploymentReason(reason);
     if (deployment) return t('Agent.Deploy.' + deployment);
     return reason && ['ExecutorCapacityUnavailable', agentReason.defaultExecutorInvalid, 'ExecutorAvailable',
@@ -372,11 +373,14 @@ export function AgentExecutionDetail() {
       ['ContinuingPreviousWork', 'RevertingPreviousChanges', 'NothingToRevert'].includes(item.reasonCode))
       return t('Agent.Event.' + item.reasonCode);
     if (event === 'PreviousChangesReverted') return t('Agent.Event.PreviousChangesReverted');
-    if (stateEvents.includes(event))
+    if (event === agentState.skipped || stateEvents.includes(event))
       return t('Agent.Execution.State.' + event);
     return [agentState.accepted, 'ReturnedToTaskQueue', agentState.dispatchPending, agentState.workerAccepted,
       'FinalizingResult', 'ResultAcknowledged',
-      'RevisionSubmitted', 'ResultApproved', 'TestingSkipped', 'DeploymentResolved', 'ApprovalInvalidated', 'DownstreamResultOutdated',
+      'RevisionSubmitted', 'ResultApproved', 'ResultRejected', 'RevisionRequested', 'DeploymentResolved',
+      'MergeStarted', 'Merged', 'MergeFailed', 'PushStarted', 'Pushed', 'PushFailed',
+      'DeploymentStarted', 'DeploymentSucceeded', 'DeploymentFailed', 'DeploymentUnconfirmed',
+      'ApprovalInvalidated', 'DownstreamResultOutdated',
       'CanceledBeforeDispatch', codingProgressEvent, 'QueueReceived', 'QueuePublicationPending'].includes(event)
       ? t('Agent.Event.' + event) : event;
   }
@@ -387,7 +391,8 @@ export function AgentExecutionDetail() {
     { key: 'reason', title: t('Agent.Execution.Reason'), render: item =>
       item.eventType === codingProgressEvent ? progressLabel(item.reasonCode, t) : reasonLabel(item.reasonCode) },
   ];
-  const linkedTaskId = data?.agentTaskId && agentStageIndex(run?.agentDefinitionKey) >= 0 ? data.agentTaskId : null;
+  const linkedTaskId = run?.codingStage ? data?.agentTaskId : null;
+  const staged = agentStageIndex(run?.codingStage) >= 0;
 
   function runMetadata(detail: AgentCommandDetail) {
     const item = detail.run;
@@ -395,7 +400,7 @@ export function AgentExecutionDetail() {
       <DefinitionList items={[
         [t('Agent.Execution.Run'), item.runId],
         [t('Status', undefined, 'Core'), t('Agent.Execution.State.' + item.state)],
-        [t('Agent.Command.Type'), label(item.commandType)],
+        [t('Agent.Command.Type'), label(item.agentTaskType)],
         [t('Agent.Command.Agent'), label(item.agentDefinitionKey)],
         [t('Agent.Command.Duration'), duration(item)],
         [t('Agent.Execution.Reason'), reasonLabel(item.outcomeCode)],
@@ -403,11 +408,11 @@ export function AgentExecutionDetail() {
         [t('Agent.Execution.Started'), date(item.startedAtUtc)],
         [t('Agent.Execution.Completed'), date(item.completedAtUtc)],
       ]} />
-      {item.commandType === agentCommand.coding && <DefinitionList items={[
+      {item.agentTaskType === agentCommand.coding && <DefinitionList items={[
         [t('Agent.Command.Product'), item.productKeyName],
         [t('Agent.Command.Version'), item.productVersion],
-        [t('Agent.Command.Task'), item.taskId],
-        [t('Agent.Command.Commit'), detail.revision],
+        [t('Agent.Command.Task'), item.agentTaskId],
+        [t('Agent.Command.Commit'), detail.resultRevision ?? detail.baseRevision],
         [t('Agent.Command.Predecessor'), detail.predecessorRunId],
         [t('Agent.Command.SourceResult'), detail.predecessorResultId],
         [t('Agent.Command.Result'), detail.resultId],
@@ -451,7 +456,7 @@ export function AgentExecutionDetail() {
       {validId && result.state === 'error' && <StatusPanel kind="error" error={result.error} retry={refresh} />}
       {!validId ? <StatusPanel kind="empty" />
         : !data || !run ? result.state !== 'error' && <StatusPanel kind="loading" /> : <>
-          {linkedTaskId ? <>
+          {linkedTaskId && staged ? <>
             <AgentTaskStages key={run.runId} current={data} taskId={linkedTaskId} currentActions={stopAction} refresh={refresh}
               canSubmit={canPage(agentPages.command) && canAction(agentPages.command, agentActions.submit)}
               recovering={result.recovering}
@@ -466,16 +471,23 @@ export function AgentExecutionDetail() {
             {stopAction}
             {failure != null && <StatusPanel kind="error" error={failure} />}
           </PageGroup>}
-          {!result.recovering && run.state === agentState.completed && run.commandType === agentCommand.coding &&
-            run.agentDefinitionKey === agentRole.developer &&
+          {!result.recovering && run.state === agentState.completed && run.agentTaskType === agentCommand.coding &&
+            run.codingStage === 'Development' &&
             <CodingChanges key={run.runId} run={run} refresh={refresh}
-              developerRevision={data.latestDevelopment?.runId === run.runId ? data.latestDevelopment.assignmentRevision : undefined}
+              developerRevision={data.resultRevision}
               outdated={data.outdated || data.taskStages?.some(stage => stage.hasPendingRun)} />}
-          {!linkedTaskId && <>
+          {run.codingStage === 'Merge' && <PageGroup title={t('Agent.Task.Stage.Merge')}>
+            <DefinitionList items={[
+              [t('Agent.Changes.Approval'), t('Agent.Changes.' + (data.stageReview?.decision ?? 'Pending'))],
+              [t('Agent.Changes.Commit'), data.resultRevision ?? data.baseRevision],
+            ]} />
+            {runHistory(data)}
+          </PageGroup>}
+          {!linkedTaskId && run.codingStage !== 'Merge' && <>
             <CodexActivity detail={data} />
             {runInstructions(data)}
             <PageGroup title={t('Agent.Execution.Answer')}>
-              {run.agentDefinitionKey === agentRole.deployer ? <DeploymentResult detail={data} /> : data.answer ? <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-3 text-sm">
+              {run.codingStage === 'Deployment' || run.codingStage === 'DeploymentPlanning' ? <DeploymentResult detail={data} /> : data.answer ? <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-3 text-sm">
                 {data.answer}
               </div> : <p className="text-sm text-muted-foreground">
                 {t(inProgress ? 'Agent.Execution.NoAnswer' : 'Agent.Execution.AnswerUnavailable')}

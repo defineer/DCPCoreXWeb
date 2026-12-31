@@ -6,7 +6,7 @@ import { useResource } from '@/shared/resource';
 import { PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, Field, SelectField } from '@/shared/ui/primitives';
 import { agentRunPageSize, getAgentCommand, listAgentCommands, type CodingContext } from './agent-command-api';
-import { agentCommand, agentRole, agentState } from './agent-constants';
+import { agentCommand, agentRole, agentState, stageNames } from './agent-constants';
 import { agentPages } from './agent-permissions';
 
 import { CodingRepositorySelect } from './coding-repository-select';
@@ -23,7 +23,7 @@ function safeKey(value: string) {
 
 export function validCodingContext(context: CodingContext) {
   return safeKey(context.productKeyName) && safeKey(context.productVersion) &&
-    (!context.taskId || safeKey(context.taskId)) && (!context.predecessorRunId || !!context.predecessorResultId);
+    (!context.predecessorRunId || !!context.predecessorResultId);
 }
 
 type Props = { context: CodingContext; disabled: boolean; onChange: (context: CodingContext) => void };
@@ -64,18 +64,21 @@ function PredecessorPicker({ role, context, disabled, onChange }: Props & { role
   const run = data?.run;
 
   function removePredecessor() {
-    onChange({ ...context, taskId: '', predecessorRunId: undefined, predecessorResultId: undefined });
+    onChange({ ...context, agentTaskId: undefined, predecessorReviewId: undefined, baseRevision: undefined, predecessorRunId: undefined, predecessorResultId: undefined });
   }
 
   if (selected) {
-    const usable = run?.runId === selected && run.state === agentState.completed && run.agentDefinitionKey === role &&
-      run.commandType === agentCommand.coding && run.productKeyName === context.productKeyName &&
-      run.productVersion === context.productVersion && run.taskId === context.taskId && data?.answer && data.resultId;
+    const usable = run?.runId === selected && run.state === agentState.completed && run.codingStage === stageNames[role as keyof typeof stageNames] &&
+      run.agentTaskType === agentCommand.coding && run.productKeyName === context.productKeyName &&
+      run.productVersion === context.productVersion && run.agentTaskId === context.agentTaskId && data?.answer &&
+      !data.outdated && data.stageReview?.approved && data.resultId;
+    const baseRevision = role === agentRole.developer ? data?.resultRevision : data?.baseRevision;
     return <div className="grid min-w-0 gap-2 text-sm">
       <span>{t('Agent.Command.Predecessor')} · {t('Agent.Command.' + role)} #{selected}</span>
       {!context.predecessorResultId && (detail.state === 'loading' ? <StatusPanel kind="loading" />
         : detail.state === 'error' ? <StatusPanel kind="error" error={detail.error} retry={detail.refresh} />
-        : usable ? <Button type="button" onClick={() => onChange({ ...context, predecessorResultId: usable })}>
+        : usable && baseRevision ? <Button type="button" onClick={() => onChange({ ...context, predecessorResultId: usable,
+          predecessorReviewId: data?.stageReview?.reviewId, baseRevision })}>
           {t('Agent.Command.UseResult')}</Button>
         : <p role="alert">{t('Agent.Command.InvalidSource')}</p>)}
       <Button type="button" disabled={disabled} onClick={removePredecessor}>
@@ -85,21 +88,21 @@ function PredecessorPicker({ role, context, disabled, onChange }: Props & { role
   }
   if (page.state === 'error') return <StatusPanel kind="error" error={page.error} retry={page.refresh} />;
   const rows = page.state === 'ready' ? page.data : [];
-  const matches = rows.filter(run => run.commandType === agentCommand.coding && run.agentDefinitionKey === role &&
+  const matches = rows.filter(run => run.agentTaskType === agentCommand.coding && run.codingStage === stageNames[role as keyof typeof stageNames] &&
     run.state === agentState.completed &&
     run.productKeyName === context.productKeyName && run.productVersion === context.productVersion &&
-    run.taskId && (!context.taskId || context.taskId === run.taskId));
+    run.agentTaskId && (!context.agentTaskId || context.agentTaskId === run.agentTaskId));
 
   function selectPredecessor(id: string) {
     const source = matches.find(run => run.runId === id);
-    if (source?.taskId) onChange({ ...context, taskId: source.taskId, predecessorRunId: id });
+    if (source?.agentTaskId) onChange({ ...context, agentTaskId: source.agentTaskId, predecessorRunId: id });
   }
 
   return <div className="grid min-w-0 gap-2">
     <SelectField label={t('Agent.Command.Predecessor') + ' · ' + t('Agent.Command.' + role)} value=""
       disabled={disabled || !matches.length} options={[{ value: '', label: t('Agent.Command.Choose') },
         ...matches.map(run => ({
-          value: run.runId, label: '#' + run.runId + ' · ' + run.taskId + ' · ' + date(run.completedAtUtc),
+          value: run.runId, label: '#' + run.runId + ' · ' + run.agentTaskId + ' · ' + date(run.completedAtUtc),
         }))]}
       onChange={selectPredecessor} />
     {!matches.length && page.state === 'ready' && <p className="text-sm text-muted-foreground">{t('Agent.Command.Unavailable')}</p>}

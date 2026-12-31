@@ -1,6 +1,6 @@
 export const agentCommand = {
-  text: 'TextCommand',
-  coding: 'CodingCommand',
+  text: 'GeneralTask',
+  coding: 'CodingTask',
 } as const;
 
 export const agentRole = {
@@ -29,6 +29,7 @@ export const agentState = {
   completed: 'Completed',
   failed: 'Failed',
   unknown: 'Unknown',
+  skipped: 'Skipped',
 } as const;
 
 export const agentReason = {

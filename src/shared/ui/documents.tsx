@@ -12,7 +12,7 @@ import { useTableExport } from './table-export-action';
 import { toast } from './toasts';
 import { Toolbar } from './toolbar';
 
-type DocumentPermissions = { view: boolean; upload: boolean; delete: boolean };
+type DocumentPermissions = { view: boolean; upload: boolean; delete: boolean; setActive?: boolean };
 type PreviewKind = 'image' | 'pdf' | 'text';
 type PreviewFile = { blob: Blob; name: string; kind: PreviewKind };
 
@@ -90,6 +90,14 @@ export function ObjectDocuments({ operations, allow, onClose, onChanged, selecti
       else toast.info(t('Common.Unavailable'));
     });
   }
+  function toggleActive(row: ObjectDocument) {
+    const setActive = operations.setActive;
+    if (!allow.setActive || !setActive || row.isActive === undefined) return;
+    void command(async signal => {
+      await setActive(row.documentId, !row.isActive, signal);
+      if (!signal.aborted) changed();
+    }, true);
+  }
   function remove(row: ObjectDocument) {
     const removeDocument = operations.remove;
     if (!allow.delete || !removeDocument) return;
@@ -153,6 +161,12 @@ export function ObjectDocuments({ operations, allow, onClose, onChanged, selecti
       <PagedDataTable label={t('Common.Documents')} rows={rows} rowId={row => row.documentId} columns={[
         ...metadataColumns,
         { key: 'actions', title: t('Common.Actions'), render: row => <div className="flex flex-wrap items-center gap-1">
+          {operations.setActive && row.isActive !== undefined && <>
+            <span>{t(row.isActive ? 'Common.DocumentActive' : 'Common.DocumentInactive')}</span>
+            {allow.setActive && <Button disabled={pending} onClick={() => toggleActive(row)}>
+              {t(row.isActive ? 'Common.DeactivateDocument' : 'Common.ActivateDocument')}
+            </Button>}
+          </>
           {versioned && !!row.versions?.length && <select aria-label={core('Version') + ' ' + row.documentName}
             className="max-w-full rounded border bg-background text-sm" disabled={pending}
             value={currentVersion(row) ?? ''} onChange={event => {

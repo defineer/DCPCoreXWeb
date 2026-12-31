@@ -48,7 +48,7 @@ export function progressLabel(code: string | null | undefined, t: Translate) {
 
 export function CodexActivity({ detail }: { detail: AgentCommandDetail }) {
   const { t, date } = useGlobalization();
-  if (detail.run.commandType !== agentCommand.coding) return null;
+  if (detail.run.agentTaskType !== agentCommand.coding) return null;
   const rows = activityRows(detail);
   if (!rows.length) return null;
   const title = t('Agent.Activity.Title');

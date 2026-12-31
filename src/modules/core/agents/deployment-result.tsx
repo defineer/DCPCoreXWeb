@@ -3,8 +3,8 @@ import { useSession } from '@/app/session';
 import { useGlobalization } from '@/shared/globalization';
 import { DefinitionList } from '@/shared/ui/page';
 import { Button, Field, SelectField } from '@/shared/ui/primitives';
-import { saveAgentStageReview, type AgentCommandDetail, type AgentRun } from './agent-command-api';
-import { agentRole, agentState } from './agent-constants';
+import { saveAgentCodingStageReview, type AgentCommandDetail, type AgentRun } from './agent-command-api';
+import { agentState } from './agent-constants';
 
 export function deploymentReason(code?: string | null) {
   return code?.startsWith('Deployment') ? code.slice('Deployment'.length) : undefined;
@@ -13,7 +13,7 @@ export function deploymentReason(code?: string | null) {
 export function RunStatus({ run }: { run: AgentRun }) {
   const { t } = useGlobalization();
   const state = t('Agent.Execution.State.' + run.state);
-  if (run.agentDefinitionKey !== agentRole.deployer) return <>{state}</>;
+  if (run.codingStage !== 'Deployment' && run.codingStage !== 'DeploymentPlanning') return <>{state}</>;
   const status = deploymentReason(run.outcomeCode) ?? (run.state === agentState.completed ? 'Unconfirmed' : null);
   return <>{state}{status && <strong className="block">{t('Agent.Deploy.' + status)}</strong>}</>;
 }
@@ -30,8 +30,8 @@ function Resolution({ detail, refresh }: { detail: AgentCommandDetail; refresh: 
     if (pending || !detail.resultId || !status || !feedback.trim()) return;
     setPending(true);
     try {
-      await saveAgentStageReview(http, { runId: detail.run.runId, resultId: detail.resultId,
-        previousReviewId: '0', answers: [], feedback: feedback.trim(), deploymentResolution: status });
+      await saveAgentCodingStageReview(http, { runId: detail.run.runId, resultId: detail.resultId,
+        previousReviewId: '0', answers: [], feedback: feedback.trim(), decision: status === 'Succeeded' ? 'Approved' : 'Rejected' });
       refresh();
     } catch (reason) {
       setFailure(error(reason, true));
@@ -73,8 +73,8 @@ export function DeploymentResult({ detail, resolve }: { detail: AgentCommandDeta
         return <li key={operation}>{label(action)} · {label(status)}</li>;
       })}
     </ol>
-    {result.status === 'Unconfirmed' && (detail.stageReview?.deploymentResolution
-      ? <DefinitionList items={[[label('Verified'), label(detail.stageReview.deploymentResolution)],
+    {result.status === 'Unconfirmed' && (detail.stageReview?.decision
+      ? <DefinitionList items={[[label('Verified'), label(detail.stageReview.decision === 'Approved' ? 'Succeeded' : 'Failed')],
         [label('Evidence'), detail.stageReview.feedback]]} />
       : <>
         <p role="alert">{label('Unresolved')}</p>

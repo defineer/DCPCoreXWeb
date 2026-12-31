@@ -54,9 +54,10 @@ for (const mode of ['submit', 'stale', 'denied', 'unconfirmed']) {
     const taskId = '9007199254740993';
     const roles = ['AnalystAgent', 'ArchitectAgent', 'DeveloperAgent', 'TesterAgent', 'DeployerAgent'];
     const stages = roles.map((agentDefinitionKey, index) => ({ agentDefinitionKey,
+    codingStage: ['Analysis', 'Architecture', 'Development', 'Testing', 'DeploymentPlanning'][index],
       latestResult: index === 4 ? undefined : { runId: String(index + 11),
         resultId: String(index + 1).repeat(8) + '-1111-4111-8111-111111111111',
-        assignmentRevision: index === 2 ? 'b'.repeat(40) : undefined } }));
+        resultRevision: index === 2 ? 'b'.repeat(40) : undefined } }));
     const [latestAnalysis, latestArchitecture, latestDevelopment] = stages.map(s => s.latestResult);
     const planId = '55555555-1111-4111-8111-111111111111';
     const executionId = '66666666-1111-4111-8111-111111111111';
@@ -68,19 +69,19 @@ for (const mode of ['submit', 'stale', 'denied', 'unconfirmed']) {
       const index = Math.min(Number(runId) - 11, 4);
       const status = runId === '15' ? 'Planned' : mode === 'unconfirmed' ? 'Unconfirmed' : 'Failed';
       const latestRun = submitted ? { runId: String(14 + submitted), state: 'Completed', stateRevision: '2',
-        agentDefinitionKey: roles[4], acceptedAtUtc: future, outcomeCode: 'Deployment' + status } : undefined;
+        agentTaskType: 'CodingTask', codingStage: submitted === 1 ? 'DeploymentPlanning' : 'Deployment', agentDefinitionKey: roles[4], acceptedAtUtc: future, outcomeCode: 'Deployment' + status } : undefined;
       const previous = stages[index - 1]?.latestResult;
       return route.fulfill({ json: {
-        agentTaskId: taskId, taskStages: stages.map((s, i) => i === 4 ? { ...s, latestRun } : s), latestAnalysis, latestArchitecture, latestDevelopment,
-        run: { runId, state: 'Completed', stateRevision: '2', commandType: 'CodingCommand', acceptedAtUtc: future,
-          agentDefinitionKey: roles[index], productKeyName: 'Demo', productVersion: '1.0', taskId: '11',
+        agentTaskId: taskId, taskStages: stages.map((s, i) => i === 4 ? { ...s, codingStage: latestRun?.codingStage ?? s.codingStage, latestRun } : s), latestAnalysis, latestArchitecture, latestDevelopment,
+        run: { runId, state: 'Completed', stateRevision: '2', agentTaskType: 'CodingTask', acceptedAtUtc: future,
+          agentDefinitionKey: roles[index], productKeyName: 'Demo', productVersion: '1.0', codingStage: runId === '16' ? 'Deployment' : stages[index].codingStage,
           outcomeCode: index === 4 ? 'Deployment' + status : 'Completed' },
         resultId: index === 4 ? (runId === '15' ? planId : executionId) : stages[index].latestResult?.resultId, history: [],
-        revision: index === 3 ? latestDevelopment?.assignmentRevision : commit,
+        baseRevision: index === 3 ? latestDevelopment?.resultRevision : commit,
         predecessorRunId: previous?.runId, predecessorResultId: previous?.resultId,
-        predecessorApprovalId: previous && String(index * 10),
+        predecessorReviewId: previous && String(index * 10),
         stageReview: index < 4 ? { reviewId: String((index + 1) * 10), approved: true, answers: [], questions: [] }
-          : resolved ? { reviewId: '50', answers: [], questions: [], deploymentResolution: 'Failed', feedback: 'Log 123' } : null,
+          : resolved ? { reviewId: '50', answers: [], questions: [], decision: 'Rejected', feedback: 'Log 123' } : null,
         answer: index === 3 ? 'header\n'.repeat(8) + 'Approved\nTesting: Passed' : 'Done',
         testedRevision: index === 3 ? commit : null, deploymentVersion: currentVersion,
         deploymentChoices: [{ unresolved: mode === 'unconfirmed' && submitted === 2 && !resolved, name: 'Internal', environment: 'QA', components: ['DCPCoreXWeb'], actions: ['PUBLISH'] }],
@@ -95,19 +96,19 @@ for (const mode of ['submit', 'stale', 'denied', 'unconfirmed']) {
       const body = route.request().postDataJSON();
       expect(body).toMatchObject({ agentDefinitionKey: 'DeployerAgent', instructions:
         submitted === 1 ? 'PLAN Internal R1' : 'DEPLOY Internal R1 ' + planId,
-        taskContext: { agentTaskId: taskId, predecessorRunId: '14', predecessorApprovalId: '40',
-          predecessorResultId: stages[3].latestResult?.resultId, revision: commit, deploymentVersion: version } });
+        taskContext: { agentTaskId: taskId, predecessorRunId: '14', predecessorReviewId: '40',
+          predecessorResultId: stages[3].latestResult?.resultId, baseRevision: commit, deploymentVersion: version } });
       if (mode === 'stale') {
         currentVersion = 'b'.repeat(64);
         return route.fulfill({ status: 409, json: { message: 'Changed' } });
       }
-      return route.fulfill({ json: { runId: String(14 + submitted), state: 'Accepted', stateRevision: '1', acceptedAtUtc: future } });
+      return route.fulfill({ json: { runId: String(14 + submitted), agentTaskType: 'CodingTask', state: 'Accepted', stateRevision: '1', acceptedAtUtc: future } });
     });
     await page.route('**/api/agent/saveagentstagereview', route => {
       expect(route.request().postDataJSON()).toMatchObject({ runId: '16', resultId: executionId,
-        deploymentResolution: 'Failed', feedback: 'Log 123' });
+        decision: 'Rejected', feedback: 'Log 123' });
       resolved = true;
-      return route.fulfill({ json: { reviewId: '50', questions: [], answers: [], deploymentResolution: 'Failed' } });
+      return route.fulfill({ json: { reviewId: '50', questions: [], answers: [], decision: 'Rejected' } });
     });
     await page.goto('/agentexecutiondetail?runId=14');
     await page.getByRole('tab', { name: 'Deployment' }).click();

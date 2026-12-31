@@ -6,7 +6,7 @@ import { useResource } from '@/shared/resource';
 import { DataTable, Pagination } from '@/shared/ui/data-table';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, CheckField, Modal, SelectField } from '@/shared/ui/primitives';
-import { agentRole } from './agent-constants';
+import { agentState } from './agent-constants';
 import { createRunHistoryLoader, getAgentCommand, getAgentTaskOverview, type AgentCommandDetail, type TestingResult } from './agent-command-api';
 import { CodexActivity } from './codex-activity';
 
@@ -110,7 +110,7 @@ function RunDetails({ detail }: { detail: AgentCommandDetail }) {
         [t('Agent.Execution.Run'), detail.run.runId],
         [t('Agent.Command.Product'), detail.run.productKeyName ?? '—'],
         [t('Agent.Command.Version'), detail.run.productVersion ?? '—'],
-        [t('Agent.Task.TestRevision'), detail.revision ?? '—'],
+        [t('Agent.Task.TestRevision'), detail.baseRevision ?? '—'],
         [t('Agent.Execution.Revision'), result?.revision ?? '—'],
         [t('Testing.GeneratedRevision'), result?.generatedRevision ?? '—'],
         [t('Testing.Scope'), options?.executeExistingTests ? t('Testing.' + options.scope) : '—'],
@@ -146,7 +146,7 @@ export function TestingResultExplorer({ taskId, initialRunId, onClose }: {
     const rows = [];
     do {
       const page = await getAgentTaskOverview(http, taskId, signal, cursor);
-      rows.push(...(page.history ?? []).filter(run => run.agentDefinitionKey === agentRole.tester));
+      rows.push(...(page.history ?? []).filter(run => run.codingStage === 'Testing' && run.state !== agentState.skipped));
       const next = page.history?.at(-1)?.runId;
       if (!page.hasOlderRuns || !next || (cursor && BigInt(next) >= BigInt(cursor))) break;
       cursor = next;
@@ -155,7 +155,7 @@ export function TestingResultExplorer({ taskId, initialRunId, onClose }: {
   }, [http, taskId]));
   const selectedRun = useResource(useCallback(async (signal: AbortSignal) => {
     const item = await getAgentCommand(http, selected, signal, undefined, true);
-    if (item.agentTaskId !== taskId || item.run.runId !== selected || item.run.agentDefinitionKey !== agentRole.tester) return null;
+    if (item.agentTaskId !== taskId || item.run.runId !== selected || item.run.codingStage !== 'Testing' || item.run.state === agentState.skipped) return null;
     if (item.historyCursor && (item.hasMoreEvents || BigInt(item.historyCursor.split(':')[1]) > BigInt(item.history.length))) {
       const complete = await createRunHistoryLoader(http, selected)(signal);
       if (complete.agentTaskId !== taskId || complete.resultId !== item.resultId) return null;

@@ -5,18 +5,18 @@ test('Testing pins the approved Developer commit and only offers approval for a 
   await mockApi(page, { customerId: 0, agentCommands: true });
   const roles = ['AnalystAgent', 'ArchitectAgent', 'DeveloperAgent', 'TesterAgent'];
   const stages = roles.map((agentDefinitionKey, index) => ({
-    agentDefinitionKey, latestResult: {
+    agentDefinitionKey, codingStage: ['Analysis', 'Architecture', 'Development', 'Testing'][index], latestResult: {
       runId: String(index + 11), resultId: String(index + 1).repeat(8) + '-1111-4111-8111-111111111111',
       predecessorRunId: index ? String(index + 10) : undefined,
-      assignmentRevision: index === 2 ? 'b'.repeat(40) : undefined,
+      resultRevision: index === 2 ? 'b'.repeat(40) : undefined,
     },
   }));
   const [latestAnalysis, latestArchitecture, latestDevelopment] = stages.map(stage => stage.latestResult);
-  let skipTestingReason = '';
+  let skipReason = '';
   let verdict = '';
   let structured = false;
-  const tester = { runId: '14', commandType: 'CodingCommand', state: 'Completed', stateRevision: '4',
-    agentDefinitionKey: 'TesterAgent', taskId: '11', productKeyName: 'Demo', productVersion: '1.0', acceptedAtUtc: future };
+  const tester = { runId: '14', agentTaskType: 'CodingTask', state: 'Completed', stateRevision: '4',
+    agentDefinitionKey: 'TesterAgent', codingStage: 'Testing', agentTaskId: '5', productKeyName: 'Demo', productVersion: '1.0', acceptedAtUtc: future };
   await page.route('**/api/agent/getagenttaskoverview?*', route => route.fulfill({ json: {
     task: { agentTaskId: '5', productKeyName: 'Demo', productVersion: '1', originalRequest: 'Change' },
     stages, history: [tester, { ...tester, runId: '10' }],
@@ -26,15 +26,21 @@ test('Testing pins the approved Developer commit and only offers approval for a 
     if (index === -1) return route.fulfill({ json: { agentTaskId: '5', run: { ...tester, runId: '10' },
       history: [], answer: 'Earlier report' } });
     const full = new URL(route.request().url()).searchParams.get('includeTestingEvidence') === 'true';
+    if (index === 4) return route.fulfill({ json: {
+      agentTaskId: '5', latestAnalysis, latestArchitecture, latestDevelopment, taskStages: stages.map(stage => stage.codingStage === 'Testing'
+        ? { ...stage, latestRun: { ...tester, runId: '15', state: 'Skipped', agentDefinitionKey: null } } : stage),
+      run: { ...tester, runId: '15', state: 'Skipped', agentDefinitionKey: null },
+      resultId: '00000000-0000-4000-8000-000000000015', history: [], baseRevision: latestDevelopment.resultRevision,
+      predecessorRunId: '13', predecessorResultId: latestDevelopment.resultId, predecessorReviewId: '30',
+      stageReview: { reviewId: '31', sourceRunId: '15', approved: true, decision: 'Approved', answers: [], questions: [], feedback: skipReason },
+      deploymentVersion: 'd'.repeat(64),
+      deploymentChoices: [{ name: 'Web', environment: 'Development', components: ['Web'], actions: ['PUBLISH'] }],
+    } });
     const { agentDefinitionKey, latestResult } = stages[index];
     const prior = stages[index - 1]?.latestResult;
     return route.fulfill({ json: {
       agentTaskId: '5', latestAnalysis, latestArchitecture, latestDevelopment,
-      canSkipTesting: index === 2 && verdict === 'Blocked' && !skipTestingReason,
-      ...(index === 2 && skipTestingReason && {
-        skippedRevision: latestDevelopment.assignmentRevision, deploymentVersion: 'd'.repeat(64),
-        deploymentChoices: [{ name: 'Web', environment: 'Development', components: ['Web'], actions: ['PUBLISH'] }],
-      }),
+      canSkipTesting: index === 2 && verdict === 'Blocked' && !skipReason,
       taskStages: verdict ? stages : stages.slice(0, 3), canGenerateTests: true,
       availableTestRevision: structured ? 'c'.repeat(40) : undefined,
       testingResult: structured && index === 3 ? {
@@ -47,19 +53,18 @@ test('Testing pins the approved Developer commit and only offers approval for a 
           message: 'Evidence ' + i, durationMs: i,
         })) : [],
       } : undefined,
-      run: { runId: latestResult.runId, commandType: 'CodingCommand', state: 'Completed', stateRevision: '4',
-        agentDefinitionKey, taskId: '11', productKeyName: 'Demo', productVersion: '1.0', acceptedAtUtc: future },
-      resultId: latestResult.resultId, history: [], revision: index === 3 ? latestDevelopment.assignmentRevision : 'a'.repeat(40),
+      run: { runId: latestResult.runId, agentTaskType: 'CodingTask', state: 'Completed', stateRevision: '4',
+        agentDefinitionKey, codingStage: stages[index].codingStage, agentTaskId: '5', productKeyName: 'Demo', productVersion: '1.0', acceptedAtUtc: future },
+      resultId: latestResult.resultId, history: [], baseRevision: index === 3 ? latestDevelopment.resultRevision : 'a'.repeat(40),
       answer: index === 3 ? 'header\n'.repeat(8) + 'Checked the change.\nTesting: ' + verdict : 'Approved output',
       predecessorRunId: prior?.runId, predecessorResultId: prior?.resultId,
-      predecessorApprovalId: prior && String(index * 10),
-      stageReview: index === 2 && skipTestingReason ? { reviewId: '31', questions: [], answers: [], approved: true, skipTestingReason }
-        : { reviewId: index === 3 ? '0' : String((index + 1) * 10), questions: [], answers: [], approved: index !== 3 },
+      predecessorReviewId: prior && String(index * 10),
+      stageReview: { reviewId: index === 3 ? '0' : String((index + 1) * 10), questions: [], answers: [], approved: index !== 3 },
     } });
   });
   await page.route('**/api/agent/submitagentcommand', route => {
     verdict = 'Failed';
-    return route.fulfill({ json: { runId: '14', state: 'Accepted', stateRevision: '1', acceptedAtUtc: future } });
+    return route.fulfill({ json: { runId: '14', agentTaskType: 'CodingTask', codingStage: 'Testing', state: 'Accepted', stateRevision: '1', acceptedAtUtc: future } });
   });
   await page.goto('/agentexecutiondetail?runId=13');
   await page.getByRole('tab', { name: 'Testing' }).click();
@@ -94,8 +99,8 @@ test('Testing pins the approved Developer commit and only offers approval for a 
   await generated.check();
   await submit.click();
   expect((await request).postDataJSON()).toMatchObject({ agentDefinitionKey: 'TesterAgent', taskContext: {
-    agentTaskId: '5', taskId: '11', predecessorRunId: '13', predecessorResultId: latestDevelopment.resultId,
-    predecessorApprovalId: '30', revision: latestDevelopment.assignmentRevision,
+    agentTaskId: '5', predecessorRunId: '13', predecessorResultId: latestDevelopment.resultId,
+    predecessorReviewId: '30', baseRevision: latestDevelopment.resultRevision,
     testingOptions: { executeExistingTests: true, scope: 'Relevant', generateTests: true, executeGeneratedTests: true },
   } });
   const approve = page.getByRole('button', { name: 'Approve Result' });
@@ -112,9 +117,9 @@ test('Testing pins the approved Developer commit and only offers approval for a 
   await expect(approve).toHaveCount(0);
   await page.route('**/api/agent/saveagentstagereview', route => {
     const body = route.request().postDataJSON();
-    expect(body).toMatchObject({ runId: '13', previousReviewId: '30', latestTestingRunId: '14', skipTestingReason: 'Label only' });
-    skipTestingReason = body.skipTestingReason;
-    return route.fulfill({ json: { reviewId: '31', questions: [], answers: [], approved: true, skipTestingReason } });
+    expect(body).toMatchObject({ runId: '13', previousReviewId: '30', latestTestingRunId: '14', skipTesting: true, decision: 'Approved', feedback: 'Label only' });
+    skipReason = body.feedback;
+    return route.fulfill({ json: { reviewId: '31', questions: [], answers: [], approved: true, decision: 'Approved', sourceRunId: '15', feedback: skipReason } });
   });
   await page.getByRole('button', { name: 'Skip Testing' }).click();
   const confirm = page.getByRole('button', { name: 'Confirm skip' });
@@ -122,13 +127,15 @@ test('Testing pins the approved Developer commit and only offers approval for a 
   await page.getByLabel('Reason for skipping Testing').fill('Label only');
   await confirm.click();
   await expect(page.getByText('Testing skipped')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start Testing' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Skip Testing' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Deployment' }).click();
   await page.getByRole('button', { name: 'Prepare plan' }).click();
   await expect(page.getByRole('dialog')).toContainText('Label only');
-  await expect(page.getByRole('dialog')).toContainText(latestDevelopment.assignmentRevision!);
-  skipTestingReason = '';
+  await expect(page.getByRole('dialog')).toContainText(latestDevelopment.resultRevision!);
+  skipReason = '';
   verdict = 'Passed';
-  await page.reload();
+  await page.goto('/agentexecutiondetail?runId=14');
   await expect(approve).toBeEnabled();
 
   structured = true;
@@ -183,8 +190,8 @@ test('Testing pins the approved Developer commit and only offers approval for a 
   await expect(explorer.getByText('Earlier report')).toBeVisible();
   // Simulate the approved review returned after the operator accepts the passing report.
   await page.route('**/api/agent/getcodingassignmentchanges?*', route => route.fulfill({ json: {
-    assignmentBranch: 'agent-task/5', versionBranch: 'version/1.0', assignmentRevision: 'c'.repeat(40),
-    versionRevision: 'a'.repeat(40), status: 'Ready', approvalStatus: 'Pending', canMerge: true, canReject: true,
+    assignmentBranch: 'agent-task/5', versionBranch: 'version/1.0', resultRevision: 'c'.repeat(40),
+    versionRevision: 'a'.repeat(40), status: 'Ready', decision: null, canMerge: true, canReject: true,
     canPush: false, files: [{ path: 'quality/scenario.ts', changeType: 'Added' }],
   } }));
   await page.goto('/agentexecutiondetail?runId=13');

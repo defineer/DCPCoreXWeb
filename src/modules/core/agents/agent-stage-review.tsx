@@ -8,24 +8,24 @@ import { useDialogManager } from '@/shared/ui/dialog-manager';
 import { PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, TextAreaField } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
-import { saveAgentStageReview, type AgentStageReviewView } from './agent-command-api';
+import { saveAgentCodingStageReview, type AgentCodingStageReviewView } from './agent-command-api';
 
-export function hasUnansweredQuestions(review?: AgentStageReviewView | null) {
+export function hasUnansweredQuestions(review?: AgentCodingStageReviewView | null) {
   return review?.questions.some((question, index) => question.blocking && !review.answers[index]?.trim()) ?? false;
 }
 
 export function AgentStageReview({ runId, resultId, review, canEdit, testingFindings, approvalSlot, onBlocked, onSaved, onRevise }: {
-  runId: string; resultId: string; review: AgentStageReviewView; canEdit: boolean;
+  runId: string; resultId: string; review: AgentCodingStageReviewView; canEdit: boolean;
   approvalSlot?: HTMLElement | null;
   testingFindings?: string;
   onBlocked: (runId: string, blocked: boolean) => void;
-  onSaved: (review: AgentStageReviewView) => void; onRevise?: (review: AgentStageReviewView) => void;
+  onSaved: (review: AgentCodingStageReviewView) => void; onRevise?: (review: AgentCodingStageReviewView) => void;
 }) {
   const { http } = useSession();
   const { register } = useFormStateService();
-  const { t } = useGlobalization();
+  const { t, date } = useGlobalization();
   const confirm = useDialogManager();
-  const [draft, setDraft] = useState<{ base: AgentStageReviewView; answers: string[]; feedback: string }>();
+  const [draft, setDraft] = useState<{ base: AgentCodingStageReviewView; answers: string[]; feedback: string }>();
   const [failure, setFailure] = useState<unknown>();
   const [pending, setPending] = useState(false);
   const guardId = useRef(Symbol('agent-stage-review'));
@@ -47,7 +47,7 @@ export function AgentStageReview({ runId, resultId, review, canEdit, testingFind
     return () => onBlocked(runId, false);
   }, [blocked, onBlocked, runId]);
 
-  function edit(source: AgentStageReviewView, values: string[], text: string) {
+  function edit(source: AgentCodingStageReviewView, values: string[], text: string) {
     const changed = values.some((value, index) => value !== (source.answers[index] ?? '')) ||
       text !== (source.feedback ?? '');
     setDraft(changed ? { base: source, answers: values, feedback: text } : undefined);
@@ -73,8 +73,9 @@ export function AgentStageReview({ runId, resultId, review, canEdit, testingFind
     setPending(true);
     setFailure(undefined);
     try {
-      const saved = await saveAgentStageReview(http, {
-        runId, resultId, previousReviewId: base.reviewId, approve: section === 'approve' || undefined,
+      const saved = await saveAgentCodingStageReview(http, {
+        runId, resultId, previousReviewId: base.reviewId,
+        decision: section === 'approve' ? 'Approved' : section === 'revision' ? 'RevisionRequested' : 'Draft',
         answers: section === 'answers' ? answers : base.questions.map((_, index) => base.answers[index] ?? ''),
         feedback: section === 'feedback' ? feedback : base.feedback ?? '',
       });
@@ -88,11 +89,14 @@ export function AgentStageReview({ runId, resultId, review, canEdit, testingFind
 
   async function requestRevision() {
     if (dirty || status.current.pending || !onRevise) return;
-    const snapshot = review.reviewId === '0' ? await save('revision') : review;
+    const snapshot = review.decision !== 'RevisionRequested' ? await save('revision') : review;
     if (snapshot) onRevise(snapshot);
   }
 
   return <div className="grid min-w-0 gap-3">
+    {review.reviewedBy != null && review.reviewedAtUtc && <p className="text-sm">
+      {t('Agent.StageReview.ReviewedBy', { user: String(review.reviewedBy), date: date(review.reviewedAtUtc) })}
+    </p>}
     {conflict && !pending && <div className="grid gap-2">
       <p role="alert">{t('Agent.StageReview.Conflict')}</p>
       <div className="flex flex-wrap gap-2">

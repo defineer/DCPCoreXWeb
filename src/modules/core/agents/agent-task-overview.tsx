@@ -9,7 +9,6 @@ import { DataTable } from '@/shared/ui/data-table';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button } from '@/shared/ui/primitives';
 import { getAgentTaskOverview } from './agent-command-api';
-import { agentRole, stageNames } from './agent-constants';
 import { RunStatus } from './deployment-result';
 import { agentPages } from './agent-permissions';
 
@@ -38,8 +37,8 @@ export function AgentTaskOverview({ taskId, canSubmit, onStart, onClose }: {
         [t('Agent.Task.OriginalRequest'), <span className="whitespace-pre-wrap break-words">{overview.task.originalRequest}</span>],
       ]} />
       <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-5">
-        {overview.stages.map(stage => <PageGroup key={stage.agentDefinitionKey}
-          title={t('Agent.Task.Stage.' + stageNames[stage.agentDefinitionKey])}>
+        {overview.stages.map(stage => <PageGroup key={stage.codingStage}
+          title={t('Agent.Task.Stage.' + stage.codingStage)}>
           {stage.hasPendingRun && <p role="status" className="text-sm">{t('Agent.Task.Unsettled')}</p>}
           {stage.latestRun ? <>
             <DefinitionList items={[
@@ -57,7 +56,7 @@ export function AgentTaskOverview({ taskId, canSubmit, onStart, onClose }: {
               </p>}
           </> : <>
             <p className="text-sm">{t('Agent.Task.NoStageRun')}</p>
-            {stage.agentDefinitionKey === agentRole.analyst && canSubmit && result.state === 'ready' &&
+            {stage.codingStage === 'Analysis' && canSubmit && result.state === 'ready' &&
               <Button variant="primary" onClick={onStart}>{t('Agent.Task.StartAnalysis')}</Button>}
           </>}
         </PageGroup>)}
@@ -66,10 +65,8 @@ export function AgentTaskOverview({ taskId, canSubmit, onStart, onClose }: {
         <DataTable label={t('Agent.Execution.History')} rows={overview.history} rowId={run => run.runId} resizable columns={[
           { key: 'id', title: t('Agent.Execution.Run'), render: run => canOpenExecution
             ? <Link className="text-primary underline" to={runPath(run.runId)}>{run.runId}</Link> : run.runId },
-          { key: 'stage', title: t('Agent.Command.Agent'), render: run => {
-            const stage = overview.stages.find(item => item.agentDefinitionKey === run.agentDefinitionKey);
-            return stage ? t('Agent.Task.Stage.' + stageNames[stage.agentDefinitionKey]) : '—';
-          } },
+          { key: 'stage', title: t('Agent.Task.Stage'), render: run =>
+            run.codingStage ? t('Agent.Task.Stage.' + run.codingStage) : '—' },
           { key: 'state', title: t('Common.Status'), render: run => <RunStatus run={run} /> },
           { key: 'accepted', title: t('Agent.Execution.Accepted'), render: run => date(run.acceptedAtUtc) },
         ]} />

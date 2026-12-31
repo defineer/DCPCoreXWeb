@@ -5,7 +5,7 @@ import { useGlobalization } from '@/shared/globalization';
 import { withQuery } from '@/shared/http';
 import { DefinitionList } from '@/shared/ui/page';
 import { Button, Field, Modal, SelectField } from '@/shared/ui/primitives';
-import { agentCommand, agentRole } from './agent-constants';
+import { agentCommand, agentRole, agentState } from './agent-constants';
 import { submitAgentCommand, type AgentCommandDetail } from './agent-command-api';
 import { identifier } from './deployment-settings';
 
@@ -22,8 +22,8 @@ export function DeployDialog({ testing, blocked, refresh, plan, outdated }: {
   const sending = useRef(false);
   const request = useRef<{ identity: string; key: string } | undefined>(undefined);
   const source = draft?.source;
-  const revision = source?.skippedRevision ?? source?.testedRevision;
-  const currentRevision = testing.skippedRevision ?? testing.testedRevision;
+  const revision = source?.run.state === agentState.skipped ? source.baseRevision : source?.testedRevision;
+  const currentRevision = testing.run.state === agentState.skipped ? testing.baseRevision : testing.testedRevision;
   const profile = source?.deploymentChoices?.find(item => item.name === draft?.name);
   const reviewed = plan?.deploymentResult?.status === 'Planned' ? plan.deploymentResult : undefined;
   const invalid = outdated || !plan?.resultId || !reviewed?.advice || reviewed.settingsVersion !== testing.deploymentVersion ||
@@ -38,17 +38,17 @@ export function DeployDialog({ testing, blocked, refresh, plan, outdated }: {
 
   async function deploy() {
     if (!draft || !source || !profile || profile.unresolved || stale || sending.current || !identifier(draft.release) ||
-      !source.agentTaskId || !source.run.productKeyName || !source.run.productVersion || !source.run.taskId ||
+      !source.agentTaskId || !source.run.productKeyName || !source.run.productVersion ||
       !source.stageReview?.approved || !revision || !source.deploymentVersion || !source.resultId) return;
     const command = {
       type: agentCommand.coding, agent: agentRole.deployer,
       instructions: draft.authorization ? `DEPLOY ${profile.name} ${draft.release} ${draft.authorization}`
         : `PLAN ${profile.name} ${draft.release}`,
       context: {
-        agentTaskId: source.agentTaskId, taskId: source.run.taskId, productKeyName: source.run.productKeyName,
+        agentTaskId: source.agentTaskId, productKeyName: source.run.productKeyName,
         productVersion: source.run.productVersion, predecessorRunId: source.run.runId,
-        predecessorResultId: source.resultId, predecessorApprovalId: source.stageReview.reviewId,
-        revision, deploymentVersion: source.deploymentVersion,
+        predecessorResultId: source.resultId, predecessorReviewId: source.stageReview.reviewId,
+        baseRevision: revision, deploymentVersion: source.deploymentVersion,
       },
     } as const;
     const identity = JSON.stringify(command);
@@ -84,11 +84,11 @@ export function DeployDialog({ testing, blocked, refresh, plan, outdated }: {
       <div className="grid min-w-0 gap-3">
         <DefinitionList items={[
           [t('Agent.Command.Product'), source.run.productKeyName], [t('Agent.Command.Version'), source.run.productVersion],
-          [t(source.skippedRevision ? 'Agent.Task.Stage.Development' : 'Agent.Task.Stage.Testing'), source.run.runId], [t('Agent.Command.Result'), source.resultId],
+          [t('Agent.Task.Stage.Testing'), source.run.runId], [t('Agent.Command.Result'), source.resultId],
           [label('Review'), source.stageReview?.reviewId], [label('Commit'), revision],
         ]} />
-        {source.skippedRevision && <p className="break-words">
-          <strong>{t('Agent.Event.TestingSkipped')}</strong> · {source.stageReview?.skipTestingReason}
+        {source.run.state === agentState.skipped && <p className="break-words">
+          <strong>{t('Agent.Event.TestingSkipped')}</strong> · {source.stageReview?.feedback}
         </p>}
         <SelectField label={label('Profile')} value={draft.name} disabled={authorizing || pending || stale}
           options={[{ value: '', label: '—' }, ...(source.deploymentChoices ?? []).map(p => ({ value: p.name, label: p.name }))]}

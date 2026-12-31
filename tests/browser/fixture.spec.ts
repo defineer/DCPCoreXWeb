@@ -9,7 +9,7 @@ test('sends a replayable Agent Command and shows the committed answer after Stop
   const runId = '9007199254740993';
   const instructions = 'Reply with Fixture answer';
   const stamp = '2026-12-04T09:00:00Z';
-  let run = { runId, state: 'Running', stateRevision: '3', acceptedAtUtc: stamp, startedAtUtc: stamp,
+  let run = { runId, agentTaskType: 'GeneralTask', state: 'Running', stateRevision: '3', acceptedAtUtc: stamp, startedAtUtc: stamp,
     completedAtUtc: null as string | null };
   let requestKey: string | undefined;
   let submissions = 0;
@@ -78,10 +78,10 @@ test('Agent Command switches coding properties and follows a specialist handoff'
   await mockApi(page, { customerId: 0, agentCommands: true });
   const resultId = '7314dde0-92d4-4b06-88ea-328ca6bd0571';
   const stamp = '2026-12-17T08:00:00Z';
-  const source = { runId: '9007199254740993', state: 'Completed', stateRevision: '4', commandType: 'CodingCommand',
-    agentDefinitionKey: 'DeveloperAgent', productKeyName: 'DCPCoreX', productVersion: '1.0', taskId: 'A1',
+  const source = { runId: '9007199254740993', state: 'Completed', stateRevision: '4', agentTaskType: 'CodingTask',
+    codingStage: 'Development', agentDefinitionKey: 'DeveloperAgent', productKeyName: 'DCPCoreX', productVersion: '1.0', agentTaskId: '9007199254740994',
     acceptedAtUtc: stamp, startedAtUtc: stamp, completedAtUtc: '2026-12-17T08:02:03Z' };
-  const target = { ...source, runId: '90', agentDefinitionKey: 'TesterAgent' };
+  const target = { ...source, runId: '90', codingStage: 'Testing', agentDefinitionKey: 'TesterAgent' };
   const requests: Array<{ requestKey: string; agentDefinitionKey: string; taskContext: object }> = [];
   await page.route('**/api/agent/**', route => {
     const url = new URL(route.request().url());
@@ -91,7 +91,8 @@ test('Agent Command switches coding properties and follows a specialist handoff'
     if (url.pathname.endsWith('/listagentcommands')) return route.fulfill({ json: [source] });
     if (url.pathname.endsWith('/getagentcommand')) {
       const fromSource = url.searchParams.get('runId') === source.runId;
-      return route.fulfill({ json: { run: fromSource ? source : target, resultId, instructions: 'Check changes',
+      return route.fulfill({ json: { run: fromSource ? source : target, resultId, resultRevision: 'b'.repeat(40),
+        stageReview: { reviewId: '30', questions: [], answers: [], approved: true }, instructions: 'Check changes',
         predecessorRunId: fromSource ? null : source.runId, predecessorResultId: fromSource ? null : resultId,
         answer: 'Git evidence', history: [{ stateRevision: '2', eventType: 'CodingProgress',
           occurredAtUtc: stamp, reasonCode: 'PreparingWorkspace' }] } });
@@ -103,18 +104,18 @@ test('Agent Command switches coding properties and follows a specialist handoff'
     return route.fallback();
   });
   await page.goto('/agentcommand');
-  const mode = page.getByRole('combobox', { name: 'Command type' });
+  const mode = page.getByRole('combobox', { name: 'Task type' });
   const agent = page.getByRole('combobox', { name: 'Agent', exact: true });
   const send = page.getByRole('button', { name: 'Send command' });
   const task = page.getByRole('textbox', { name: 'Task ID' });
   await page.getByRole('textbox', { name: 'Text instructions' }).fill('Check changes');
   await expect(task).toHaveCount(0);
-  await mode.selectOption('CodingCommand');
+  await mode.selectOption('CodingTask');
   await expect(task).toHaveCount(0);
   await expect(send).toBeDisabled();
-  await mode.selectOption('TextCommand');
+  await mode.selectOption('GeneralTask');
   await expect(task).toHaveCount(0);
-  await mode.selectOption('CodingCommand');
+  await mode.selectOption('CodingTask');
   await expect(task).toHaveCount(0);
   await expect(send).toBeDisabled();
   await page.getByRole('combobox', { name: 'Product', exact: true }).selectOption(source.productKeyName);
@@ -140,12 +141,12 @@ test('Agent Command switches coding properties and follows a specialist handoff'
   await expect(page.getByRole('cell', { name: 'Preparing the workspace' })).toBeVisible();
   await expect(page.getByText('00:02:03')).toBeVisible();
   await expect(page.getByText('Check changes')).toBeVisible();
-  await expect(page.getByText('A1', { exact: true })).toBeVisible();
+  await expect(page.getByText(source.agentTaskId, { exact: true })).toBeVisible();
   expect(new Set(requests.map(r => r.requestKey)).size).toBe(4);
   expect(requests[4]).toEqual(requests[3]);
   expect(requests[4]).toMatchObject({ agentDefinitionKey: 'TesterAgent', instructions: 'Check changes',
-    taskContext: { productKeyName: 'DCPCoreX', productVersion: '1.0', taskId: 'A1',
-      predecessorRunId: source.runId, predecessorResultId: resultId } });
+    taskContext: { productKeyName: 'DCPCoreX', productVersion: '1.0', agentTaskId: '9007199254740994',
+      predecessorReviewId: '30', baseRevision: 'b'.repeat(40), predecessorRunId: source.runId, predecessorResultId: resultId } });
   await page.goto('/agentexecutionlist');
   await expect(page.getByText('Developer', { exact: true })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: 'Developer' }).getByRole('cell', { name: '—', exact: true })).toBeVisible();
@@ -153,8 +154,8 @@ test('Agent Command switches coding properties and follows a specialist handoff'
 
 test('task overview pages older attempts without replacing the latest completed result', async ({ page }) => {
   await mockApi(page, { customerId: 0, agentCommands: true });
-  const run = (runId: string, state: string) => ({ runId, state, stateRevision: '3',
-    agentDefinitionKey: 'AnalystAgent', acceptedAtUtc: '2026-12-19T10:00:00Z' });
+  const run = (runId: string, state: string) => ({ runId, state, agentTaskType: 'CodingTask', stateRevision: '3',
+    codingStage: 'Analysis', agentDefinitionKey: 'AnalystAgent', acceptedAtUtc: '2026-12-19T10:00:00Z' });
   await page.route('**/api/agent/getagenttaskoverview?*', route => {
     const params = new URL(route.request().url()).searchParams;
     expect(params.get('agentTaskId')).toBe('5');
@@ -162,9 +163,9 @@ test('task overview pages older attempts without replacing the latest completed 
     if (cursor) expect(cursor).toBe('9007199254740993');
     return route.fulfill({ json: {
       task: { agentTaskId: '5', productKeyName: 'Demo', productVersion: '1', originalRequest: 'Original request text' },
-      stages: [{ agentDefinitionKey: 'AnalystAgent', latestRun: run('9007199254740993', 'Failed'),
+      stages: [{ codingStage: 'Analysis', latestRun: run('9007199254740993', 'Failed'),
         latestResult: { runId: '11', resultId: 'analysis' }, hasPendingRun: false },
-      { agentDefinitionKey: 'ArchitectAgent' }, { agentDefinitionKey: 'DeveloperAgent' }],
+      { codingStage: 'Architecture' }, { codingStage: 'Development' }],
       history: cursor ? [run('10', 'Canceled')] : [run('9007199254740993', 'Failed')], hasOlderRuns: !cursor,
     } });
   });
@@ -181,13 +182,13 @@ test('task overview pages older attempts without replacing the latest completed 
 test('an unresolved Analysis pauses Design and a confirmed failure or cancellation releases it', async ({ page }) => {
   await mockApi(page, { customerId: 0, agentCommands: true });
   const source = { runId: '11', resultId: 'analysis' };
-  const run = { runId: '11', state: 'Completed', stateRevision: '4', commandType: 'CodingCommand',
-    agentDefinitionKey: 'AnalystAgent', taskId: '11', acceptedAtUtc: '2026-12-19T10:00:00Z' };
+  const run = { runId: '11', state: 'Completed', stateRevision: '4', agentTaskType: 'CodingTask',
+    codingStage: 'Analysis', agentDefinitionKey: 'AnalystAgent', acceptedAtUtc: '2026-12-19T10:00:00Z' };
   let state = 'Running';
   await page.route('**/api/agent/getagentcommand?*', route => route.fulfill({ json: {
     run, agentTaskId: '5', history: [], resultId: source.resultId, latestAnalysis: source, answer: 'Approved specification',
     stageReview: { reviewId: '8', approved: true, questions: [], answers: [] },
-    taskStages: [{ agentDefinitionKey: 'AnalystAgent', latestRun: { ...run, runId: '12', state },
+    taskStages: [{ codingStage: 'Analysis', latestRun: { ...run, runId: '12', state },
       latestResult: source, hasPendingRun: !['Failed', 'Canceled'].includes(state) }],
   } }));
   for (state of ['Running', 'CancelPending', 'Unknown', 'Failed', 'Canceled']) {
@@ -218,12 +219,12 @@ for (const stage of ['Analysis', 'Architecture']) {
       const result = architecture ? latestArchitecture : latestAnalysis;
       return route.fulfill({ json: {
         agentTaskId: '5', latestAnalysis, latestArchitecture: planning ? latestArchitecture : null,
-        run: { runId: result.runId, commandType: 'CodingCommand', state: 'Completed', stateRevision: '4',
-          agentDefinitionKey: architecture ? 'ArchitectAgent' : 'AnalystAgent', taskId: '11',
+        run: { runId: result.runId, agentTaskType: 'CodingTask', state: 'Completed', stateRevision: '4',
+          codingStage: architecture ? 'Architecture' : 'Analysis', agentDefinitionKey: architecture ? 'ArchitectAgent' : 'AnalystAgent',
           productKeyName: 'Demo', productVersion: '1.0', acceptedAtUtc: '2026-12-19T10:00:00Z' },
-        resultId: result.resultId, history: [], answer: 'Completed output', revision: 'a'.repeat(40),
+        resultId: result.resultId, history: [], answer: 'Completed output', baseRevision: 'a'.repeat(40),
         ...(architecture ? { predecessorRunId: '11', predecessorResultId: latestAnalysis.resultId,
-          predecessorApprovalId: '10' } : {}),
+          predecessorReviewId: '10' } : {}),
         stageReview: result.runId === source.runId ? review :
           { reviewId: '10', questions: [], answers: [], approved: true },
       } });
@@ -231,9 +232,9 @@ for (const stage of ['Analysis', 'Architecture']) {
     await page.route('**/api/agent/saveagentstagereview', route => {
       const request = route.request().postDataJSON();
       expect(request).toMatchObject({ ...source, previousReviewId: review.reviewId });
-      if (request.approve) expect(request.answers).toEqual(review.answers);
+      if (request.decision === 'Approved') expect(request.answers).toEqual(review.answers);
       review = { ...review, reviewId: String(BigInt(review.reviewId) + 1n),
-        approved: request.approve === true, answers: request.answers, feedback: request.feedback };
+        approved: request.decision === 'Approved', answers: request.answers, feedback: request.feedback };
       return route.fulfill({ json: review });
     });
     await page.goto('/agentexecutiondetail?runId=' + source.runId);
@@ -267,18 +268,18 @@ for (const mode of ['continue', 'revert', 'integrated']) {
     const latestAnalysis = { runId: '11', resultId: '11111111-1111-4111-8111-111111111111' };
     const latestArchitecture = { runId: '12', resultId: '22222222-2222-4222-8222-222222222222' };
     const latestDevelopment = { runId: '9007199254740993', resultId: '33333333-3333-4333-8333-333333333333',
-      predecessorRunId: '12', predecessorApprovalId: '20', assignmentRevision: 'b'.repeat(40),
+      predecessorRunId: '12', predecessorReviewId: '20', resultRevision: 'b'.repeat(40),
       integrationStarted: mode === 'integrated' };
     await page.route('**/api/agent/getagentcommand?*', route => {
       const plan = new URL(route.request().url()).searchParams.get('runId') === '12';
       const source = plan ? latestArchitecture : latestAnalysis;
       return route.fulfill({ json: {
         agentTaskId: '5', latestAnalysis, latestArchitecture, latestDevelopment,
-        run: { runId: source.runId, commandType: 'CodingCommand', state: 'Completed', stateRevision: '4',
-          agentDefinitionKey: plan ? 'ArchitectAgent' : 'AnalystAgent', taskId: '11',
+        run: { runId: source.runId, agentTaskType: 'CodingTask', state: 'Completed', stateRevision: '4',
+          codingStage: plan ? 'Architecture' : 'Analysis', agentDefinitionKey: plan ? 'ArchitectAgent' : 'AnalystAgent',
           productKeyName: 'Demo', productVersion: '1.0', acceptedAtUtc: '2026-12-19T10:00:00Z' },
-        resultId: source.resultId, answer: 'Approved output', revision: 'a'.repeat(40), history: [],
-        ...(plan ? { predecessorRunId: '11', predecessorResultId: latestAnalysis.resultId, predecessorApprovalId: '10' } : {}),
+        resultId: source.resultId, answer: 'Approved output', baseRevision: 'a'.repeat(40), history: [],
+        ...(plan ? { predecessorRunId: '11', predecessorResultId: latestAnalysis.resultId, predecessorReviewId: '10' } : {}),
         stageReview: { reviewId: plan ? '20' : '10', questions: [], answers: [], approved: true },
       } });
     });
@@ -298,33 +299,44 @@ for (const mode of ['continue', 'revert', 'integrated']) {
     const sent = page.waitForRequest('**/api/agent/submitagentcommand');
     await page.getByRole('button', { name: 'Submit Generate' }).click();
     expect((await sent).postDataJSON().taskContext).toMatchObject({
-      previousDevelopmentRunId: latestDevelopment.runId, previousDevelopmentRevision: latestDevelopment.assignmentRevision,
-      revertPreviousChanges: mode === 'revert', predecessorApprovalId: '20', revision: 'a'.repeat(40),
+      previousDevelopmentRunId: latestDevelopment.runId, previousDevelopmentRevision: latestDevelopment.resultRevision,
+      revertPreviousChanges: mode === 'revert', predecessorReviewId: '20', baseRevision: 'a'.repeat(40),
     });
   });
 }
 
 test('coding review confirms the observed revision and separates merge from push', async ({ page }) => {
   await mockApi(page, { customerId: 0, agentCommands: true });
-  const run = { runId: '21', state: 'Completed', stateRevision: '4', commandType: 'CodingCommand',
-    agentDefinitionKey: 'DeveloperAgent', acceptedAtUtc: '2026-12-19T10:00:00Z', taskId: 'A1' };
-  const refs = { assignmentBranch: 'task/A1', versionBranch: 'version/1.0',
-    assignmentRevision: 'a'.repeat(40), versionRevision: 'b'.repeat(40) };
+  const run = { runId: '21', state: 'Completed', stateRevision: '4', agentTaskType: 'CodingTask',
+    codingStage: 'Development', agentDefinitionKey: 'DeveloperAgent', acceptedAtUtc: '2026-12-19T10:00:00Z' };
+  const refs = { assignmentBranch: 'agent-task/1', versionBranch: 'version/1.0',
+    resultRevision: 'a'.repeat(40), versionRevision: 'b'.repeat(40) };
   const calls: string[] = [];
+  let unconfirmed = false;
   await page.route('**/api/agent/**', async route => {
     const op = new URL(route.request().url()).pathname.split('/').at(-1);
     if (op === undefined) throw new Error('Missing Agent operation');
     if (op === 'getagentcommand') return route.fulfill({ json: { run, history: [] } });
     if (op === 'getcodingassignmentchanges') return route.fulfill({ json: {
-      ...refs, status: ['Ready', 'Merged', 'Pushed'][calls.length], approvalStatus: calls.length ? 'Approved' : 'Pending',
+      ...refs, status: unconfirmed ? (calls.length === 1 ? 'Merging' : 'Pushing') : ['Ready', 'Merged', 'Pushed'][calls.length],
+      decision: calls.length ? 'Approved' : null,
+      mergeRunId: calls.length ? '22' : null, pushedAtUtc: !unconfirmed && calls.length === 2 ? run.acceptedAtUtc : null,
       files: [{ path: 'New.cs', previousPath: 'Old.cs', changeType: 'Renamed' }, { path: 'A.cs', changeType: 'Added' }],
-      canMerge: !calls.length, canReject: !calls.length, canPush: calls.length === 1,
+      canMerge: !calls.length, canReject: !calls.length, canPush: !unconfirmed && calls.length === 1,
     } });
-    expect(route.request().postDataJSON()).toEqual({ runId: '21', expectedRevision: run.stateRevision, ...refs });
+    const command = { runId: '21', expectedRevision: run.stateRevision, ...refs };
+    if (unconfirmed) {
+      expect(op).toBe(calls.at(-1));
+      expect(route.request().postDataJSON()).toEqual({ ...command, verifyMergeRunId: '22' });
+      unconfirmed = false;
+      return route.fulfill({ json: { ...run, runId: '22', codingStage: 'Merge', agentDefinitionKey: null } });
+    }
+    expect(route.request().postDataJSON()).toEqual(command);
+    unconfirmed = true;
     calls.push(op);
     run.stateRevision = String(Number(run.stateRevision) + 2);
     refs.versionRevision = 'c'.repeat(40);
-    return route.fulfill({ json: run });
+    return route.fulfill({ json: { ...run, runId: '22', codingStage: 'Merge', agentDefinitionKey: null } });
   });
   await page.goto('/agentexecutiondetail?runId=21');
   await expect(page.getByText('Old.cs → New.cs')).toBeVisible();
@@ -337,6 +349,7 @@ test('coding review confirms the observed revision and separates merge from push
   for (const name of ['Approve and merge', 'Push version branch']) {
     await page.getByRole('button', { name, exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name, exact: true }).click();
+    await page.getByRole('button', { name: name === 'Approve and merge' ? 'Verify merge' : 'Verify push' }).click();
   }
   await expect(page.getByText('Pushed', { exact: true })).toBeVisible();
   await expect(push).toBeDisabled();
@@ -346,22 +359,28 @@ test('coding review confirms the observed revision and separates merge from push
 test('coding review records rejection and leaves the execution completed', async ({ page }) => {
   await mockApi(page, { customerId: 0, agentCommands: true });
   let rejected = false;
-  const run = { runId: '21', state: 'Completed', stateRevision: '4', commandType: 'CodingCommand',
-    agentDefinitionKey: 'DeveloperAgent', acceptedAtUtc: '2026-12-19T10:00:00Z' };
+  const run = { runId: '21', state: 'Completed', stateRevision: '4', agentTaskType: 'CodingTask',
+    codingStage: 'Development', agentDefinitionKey: 'DeveloperAgent', acceptedAtUtc: '2026-12-19T10:00:00Z' };
   await page.route('**/api/agent/**', async route => {
     const op = new URL(route.request().url()).pathname.split('/').pop();
-    if (op === 'getagentcommand') return route.fulfill({ json: { run, history: rejected
-      ? [{ eventType: 'CodingRejected', occurredAtUtc: run.acceptedAtUtc, stateRevision: '5' }] : [] } });
+    const merge = { ...run, runId: '22', codingStage: 'Merge', agentDefinitionKey: null, outcomeCode: 'ResultRejected' };
+    if (op === 'getagentcommand') {
+      if (new URL(route.request().url()).searchParams.get('runId') === merge.runId) return route.fulfill({ json: {
+        run: merge, stageReview: { reviewId: '51', sourceRunId: merge.runId, decision: 'Rejected', questions: [], answers: [] },
+        history: [{ eventType: 'ResultRejected', occurredAtUtc: run.acceptedAtUtc, stateRevision: '5' }],
+      } });
+      return route.fulfill({ json: { run, history: [] } });
+    }
     if (op === 'getcodingassignmentchanges') return route.fulfill({ json: {
-      assignmentBranch: 'task/A1', versionBranch: 'version/1.0', assignmentRevision: 'a'.repeat(40),
-      versionRevision: 'b'.repeat(40), approvalStatus: rejected ? 'Rejected' : 'Pending', status: rejected ? 'Rejected' : 'Ready',
-      canReject: !rejected, canMerge: !rejected, files: [{ path: 'A.cs', changeType: 'Modified' }],
+      assignmentBranch: 'agent-task/1', versionBranch: 'version/1.0', resultRevision: 'a'.repeat(40),
+      versionRevision: 'b'.repeat(40), decision: rejected ? 'Rejected' : null, status: rejected ? 'Rejected' : 'Ready',
+      mergeRunId: rejected ? merge.runId : null, canReject: !rejected, canMerge: !rejected, files: [{ path: 'A.cs', changeType: 'Modified' }],
     } });
     expect(op).toBe('rejectcodingassignment');
     expect(rejected).toBe(false);
     rejected = true;
     run.stateRevision = '5';
-    await route.fulfill({ json: run });
+    await route.fulfill({ json: merge });
   });
   await page.goto('/agentexecutiondetail?runId=21');
   for (const [width, height] of [[390, 844], [844, 390], [768, 1024], [1440, 900]]) {
@@ -371,21 +390,22 @@ test('coding review records rejection and leaves the execution completed', async
     await expect(dialog.getByRole('button', { name: 'Reject' })).toBeInViewport();
     await dialog.getByRole('button', { name: width === 1440 ? 'Reject' : 'Cancel' }).click();
   }
-  await expect(page.getByText('CodingRejected')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Approve and merge' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Reject', exact: true })).toBeDisabled();
+  await page.getByRole('link', { name: 'Merge · 22' }).click();
+  await expect(page.getByText('Result rejected', { exact: true })).toBeVisible();
 });
 
 test('coding review blocks conflicts and respects missing action grants', async ({ page }) => {
   await mockApi(page, { customerId: 0, agentCommands: true,
     excludedGrants: ['WebRejectCodingAssignment', 'WebPushCodingVersionBranch'] });
   await page.route('**/api/agent/getagentcommand?*', route => route.fulfill({ json: {
-    run: { runId: '21', state: 'Completed', stateRevision: '4', commandType: 'CodingCommand',
-      agentDefinitionKey: 'DeveloperAgent', acceptedAtUtc: '2026-12-19T10:00:00Z' }, history: [],
+    run: { runId: '21', state: 'Completed', stateRevision: '4', agentTaskType: 'CodingTask',
+      codingStage: 'Development', agentDefinitionKey: 'DeveloperAgent', acceptedAtUtc: '2026-12-19T10:00:00Z' }, history: [],
   } }));
   await page.route('**/api/agent/getcodingassignmentchanges?*', route => route.fulfill({ json: {
-    assignmentBranch: 'task/A1', versionBranch: 'version/1.0', assignmentRevision: 'a'.repeat(40),
-    versionRevision: 'b'.repeat(40), approvalStatus: 'Pending', status: 'Conflict', canReject: true,
+    assignmentBranch: 'agent-task/1', versionBranch: 'version/1.0', resultRevision: 'a'.repeat(40),
+    versionRevision: 'b'.repeat(40), decision: null, status: 'Conflict', canReject: true,
     files: [{ path: 'src/' + 'long-name-'.repeat(12) + '.cs', changeType: 'Modified' }, { path: 'B.cs', changeType: 'Deleted' }],
   } }));
   await page.goto('/agentexecutiondetail?runId=21');
@@ -402,7 +422,7 @@ test('a waiting task shows the configuration issue, keeps its queue history and 
   await mockApi(page, { customerId: 0, agentCommands: true });
   const runId = '9007199254740993';
   const stamp = '2026-12-19T10:00:00Z';
-  const run = { runId, commandType: 'CodingCommand', agentDefinitionKey: 'AnalystAgent', acceptedAtUtc: stamp,
+  const run = { runId, agentTaskType: 'CodingTask', codingStage: 'Analysis', agentDefinitionKey: 'AnalystAgent', acceptedAtUtc: stamp,
     state: 'WaitingForExecutor', stateRevision: '8', outcomeCode: 'DefaultExecutorInvalid' };
   let stops = 0;
   await page.route('**/api/agent/getagentcommand?*', route => route.fulfill({ json: {
@@ -437,7 +457,7 @@ test('shows the recorded reason when an Agent Command outcome remains unconfirme
   await mockApi(page, { customerId: 0, agentCommands: true });
   const stamp = '2026-12-04T09:00:00Z';
   await page.route('**/api/agent/getagentcommand?*', route => route.fulfill({ json: {
-    run: { runId: '1', state: 'Unknown', stateRevision: '4', outcomeCode: 'ExecutionUnconfirmed', acceptedAtUtc: stamp },
+    run: { runId: '1', agentTaskType: 'GeneralTask', state: 'Unknown', stateRevision: '4', outcomeCode: 'ExecutionUnconfirmed', acceptedAtUtc: stamp },
     history: [{ attemptId: '1', stateRevision: '4', eventType: 'ExecutionSettled', occurredAtUtc: stamp,
       reasonCode: 'ExecutionUnconfirmed' }],
   } }));

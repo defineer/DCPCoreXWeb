@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { useSession } from '@/app/session';
 import { useGlobalization } from '@/shared/globalization';
-import type { DocumentVersionPin } from '@/shared/document-operations';
 import { useResource } from '@/shared/resource';
 import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, Field, TextAreaField } from '@/shared/ui/primitives';
@@ -41,7 +40,6 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
   const [planChanges, setPlanChanges] = useState('');
   const [pending, setPending] = useState(false);
   const [started, setStarted] = useState(false);
-  const [selectedVersions, setSelectedVersions] = useState<DocumentVersionPin[]>();
   const saving = useRef(false);
   const requestKey = useRef<string | undefined>(undefined);
   const validTaskId = validId(taskId);
@@ -53,8 +51,7 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
     : Promise.resolve(undefined), [http, previousAnalysisRunId]);
   const previousResult = useResource(loadPrevious);
   const previous = previousResult.state === 'ready' && previousResult.data?.agentTaskId === taskId &&
-    previousResult.data?.run.agentDefinitionKey === agentRole.analyst ? previousResult.data : undefined;
-  const previousPins = previous?.documentVersions ?? [];
+    previousResult.data?.run.codingStage === 'Analysis' ? previousResult.data : undefined;
   const updating = planning ? updatePlan : updateAnalysis;
   const planInstructions = t('Agent.Task.PlanInstructions');
   const changeHeading = '\n\n' + t('Agent.Task.PlanChanges') + '\n';
@@ -69,24 +66,22 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
   const revisionSource = revision.state === 'ready' ? revision.data : undefined;
   const validRevision = !revisionReviewId || (revisionSource?.agentTaskId === taskId &&
     revisionSource.stageReview?.reviewId === revisionReviewId &&
-    revisionSource.run.agentDefinitionKey === (planning ? agentRole.architect : agentRole.analyst));
-  const inheritedPins = revisionSource ? revisionSource.documentVersions ?? []
-    : planning ? analysis?.documentVersions ?? [] : previousPins;
-  const pins = selectedVersions ?? inheritedPins;
+    revisionSource.stageReview.decision === 'RevisionRequested' &&
+    revisionSource.run.codingStage === (planning ? 'Architecture' : 'Analysis'));
   const analysisPending = planning && analysis?.taskStages?.some(stage =>
-    stage.agentDefinitionKey === agentRole.analyst && stage.hasPendingRun);
+    stage.codingStage === 'Analysis' && stage.hasPendingRun);
   const validAnalysis = analysis?.agentTaskId === taskId && analysis.resultId === analysisResultId &&
     analysis.run.state === agentState.completed && analysis.latestAnalysis?.runId === analysisRunId &&
     analysis.latestAnalysis?.resultId === analysisResultId &&
     analysis.stageReview?.approved === true && !hasUnansweredQuestions(analysis.stageReview) &&
-    analysis.run.agentDefinitionKey === agentRole.analyst && !!analysis.run.taskId;
+    analysis.run.codingStage === 'Analysis';
   const load = useCallback((signal: AbortSignal) => validTaskId
     ? getAgentTask(http, taskId, signal)
     : Promise.resolve(undefined), [http, taskId, validTaskId]);
   const result = useResource(load);
   const task = result.state === 'ready' ? result.data : undefined;
   const canSave = canSubmit && !pending && draft.originalRequest.trim().length > 0 &&
-    draft.originalRequest.length <= maxAgentCommandLength && validCodingContext({ ...draft, taskId: '' }) &&
+    draft.originalRequest.length <= maxAgentCommandLength && validCodingContext(draft) &&
     repositories.state === 'ready' && repositories.data.some(repository => repository.productKeyName === draft.productKeyName);
 
   async function create() {
@@ -118,11 +113,9 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
         instructions: planning ? planInstructions + (updatePlan && planChanges.trim() ? changeHeading + planChanges.trim() : '') : task.originalRequest,
         context: {
           agentTaskId: task.agentTaskId, productKeyName: task.productKeyName, productVersion: task.productVersion,
-          taskId: planning ? analysis?.run.taskId ?? '' : '',
-          predecessorApprovalId: planning ? analysis?.stageReview?.reviewId : undefined,
+          predecessorReviewId: planning ? analysis?.stageReview?.reviewId : undefined,
           predecessorRunId: planning ? analysisRunId ?? undefined : undefined,
           predecessorResultId: planning ? analysisResultId ?? undefined : undefined,
-          documentVersions: selectedVersions ?? (revisionReviewId || (!planning && pins.length) ? pins : undefined),
           revisionReviewId: revisionReviewId ?? undefined,
         },
       });
@@ -161,10 +154,8 @@ export function AgentTaskEntry({ taskId, analysisRunId, analysisResultId, update
             return answer ? [[question.question, answer]] : [];
           })} />
         </PageGroup>}
-        <AgentStageAttachments taskId={taskId} pins={pins} inherited={inheritedPins} canEdit={canSubmit && !pending && !started &&
-          (!planning || validAnalysis) && validRevision && (!previousAnalysisRunId || !!previous)}
-          onChange={next => { setSelectedVersions(next); requestKey.current = undefined; }} />
-        {selectedVersions !== undefined && <p role="status">{t('Agent.StageReview.AttachmentChanges')}</p>}
+        <AgentStageAttachments taskId={taskId} canEdit={canSubmit && !pending && !started &&
+          (!planning || validAnalysis) && validRevision && (!previousAnalysisRunId || !!previous)} />
         {planning && analysisResult.state === 'loading' && <StatusPanel kind="loading" />}
         {planning && analysisResult.state === 'error' && <StatusPanel kind="error" error={analysisResult.error} />}
         {planning && analysisResult.state === 'ready' && !validAnalysis && <StatusPanel kind="missing" />}

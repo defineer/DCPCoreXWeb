@@ -1,22 +1,23 @@
 import { z } from 'zod';
-import { withQuery, type HttpClientManager } from '@/shared/http';
-import { documentVersionPin, type DocumentVersionPin } from '@/shared/document-operations';
-import { agentCommand, agentState, stageNames } from './agent-constants';
+import { confirmCommand, withQuery, type HttpClientManager } from '@/shared/http';
+import { agentCommand, agentState } from './agent-constants';
 
 const activeStates = [agentState.accepted, agentState.waitingForExecutor, agentState.dispatchPending,
   agentState.workerAccepted, agentState.running] as const;
 
 const unsignedId = z.string().regex(/^(0|[1-9][0-9]{0,18})$/);
+const codingStage = z.enum(['Analysis', 'Architecture', 'Development', 'Testing', 'Merge', 'DeploymentPlanning', 'Deployment']);
+const decision = z.enum(['Draft', 'Approved', 'Rejected', 'RevisionRequested']);
 const runSchema = z.object({
   runId: unsignedId,
-  commandType: z.string().nullish(),
+  agentTaskType: z.enum([agentCommand.text, agentCommand.coding]),
+  codingStage: codingStage.nullish(),
   agentDefinitionKey: z.string().nullish(),
   productKeyName: z.string().nullish(),
   productVersion: z.string().nullish(),
-  taskId: z.string().nullish(),
   agentTaskId: unsignedId.nullish(),
   stateRevision: unsignedId,
-  state: z.enum([...activeStates, agentState.cancelPending, agentState.canceled, agentState.completed, agentState.failed, agentState.unknown]),
+  state: z.enum([...activeStates, agentState.cancelPending, agentState.canceled, agentState.completed, agentState.failed, agentState.unknown, agentState.skipped]),
   acceptedAtUtc: z.string(),
   startedAtUtc: z.string().nullish(),
   completedAtUtc: z.string().nullish(),
@@ -31,22 +32,22 @@ const historySchema = z.object({
   reasonCode: z.string().nullish(),
 });
 const stageResultSchema = z.object({
-  assignmentRevision: z.string().nullish(), integrationStarted: z.boolean().optional(),
-  runId: unsignedId, resultId: z.string(), predecessorRunId: unsignedId.nullish(), predecessorApprovalId: unsignedId.nullish(),
+  resultRevision: z.string().nullish(), integrationStarted: z.boolean().optional(),
+  runId: unsignedId, resultId: z.string(), predecessorRunId: unsignedId.nullish(), predecessorReviewId: unsignedId.nullish(),
 });
 const stageReviewSchema = z.object({
-  skipTestingReason: z.string().nullish(), deploymentResolution: z.string().nullish(),
+  decision: decision.nullish(), reviewedBy: z.number().nullish(), reviewedAtUtc: z.string().nullish(),
   reviewId: unsignedId,
   approved: z.boolean().optional(),
   sourceRunId: unsignedId.optional(),
   questions: z.array(z.object({ question: z.string(), blocking: z.boolean() })),
-  answers: z.array(z.string().nullable()),
+  answers: z.array(z.string()),
   feedback: z.string().nullish(),
 });
-export type AgentStageReviewView = z.infer<typeof stageReviewSchema>;
+export type AgentCodingStageReviewView = z.infer<typeof stageReviewSchema>;
 
 const taskStageSchema = z.object({
-  agentDefinitionKey: z.enum(Object.keys(stageNames) as (keyof typeof stageNames)[]),
+  codingStage,
   latestRun: runSchema.nullish(),
   latestResult: stageResultSchema.nullish(),
   hasPendingRun: z.boolean().optional(),
@@ -82,7 +83,7 @@ const detailSchema = z.object({
     unresolved: z.boolean().optional(),
     name: z.string(), environment: z.string(), components: z.array(z.string()), actions: z.array(z.string()),
   })).nullish(),
-  canSkipTesting: z.boolean().optional(), skippedRevision: z.string().nullish(),
+  canSkipTesting: z.boolean().optional(), deploymentPlanResultId: z.string().nullish(),
   deploymentVersion: z.string().nullish(), testedRevision: z.string().nullish(),
   testingOptions: testingOptionsSchema.nullish(), testingResult: testingResultSchema.nullish(),
   canGenerateTests: z.boolean().nullish(), availableTestRevision: z.string().nullish(),
@@ -97,15 +98,14 @@ const detailSchema = z.object({
   instructions: z.string().nullish(),
   predecessorRunId: unsignedId.nullish(),
   predecessorResultId: z.string().nullish(),
-  predecessorApprovalId: unsignedId.nullish(),
+  predecessorReviewId: unsignedId.nullish(),
   outdated: z.boolean().optional(),
-  revision: z.string().nullish(),
+  baseRevision: z.string().nullish(), resultRevision: z.string().nullish(), revisionReviewId: unsignedId.nullish(),
   answer: z.string().nullish(),
   history: z.array(historySchema),
   historyCursor: z.string().regex(/^[0-9]{1,19}:[0-9]{1,19}$/).nullish(),
   historyReset: z.boolean().optional(),
   hasMoreEvents: z.boolean().optional(),
-  documentVersions: z.array(documentVersionPin).nullish(),
   stageReview: stageReviewSchema.nullish(),
   appliedStageReview: stageReviewSchema.nullish(),
 });
@@ -114,8 +114,8 @@ const changeSchema = z.object({
   path: z.string(), previousPath: z.string().nullish(), changeType: z.enum(['Added', 'Modified', 'Deleted', 'Renamed']),
 });
 const reviewSchema = z.object({
-  assignmentBranch: z.string(), versionBranch: z.string(), assignmentRevision: z.string(), versionRevision: z.string(),
-  approvalStatus: z.string(), status: z.string(), files: z.array(changeSchema),
+  assignmentBranch: z.string(), versionBranch: z.string(), resultRevision: z.string(), versionRevision: z.string(),
+  decision: decision.nullish(), mergeRunId: unsignedId.nullish(), pushedAtUtc: z.string().nullish(), status: z.string(), files: z.array(changeSchema),
   canMerge: z.boolean().default(false), canReject: z.boolean().default(false), canPush: z.boolean().default(false),
 });
 export type CodingChange = z.infer<typeof changeSchema>;
@@ -172,9 +172,17 @@ export function getAgentTask(http: HttpClientManager, agentTaskId: string, signa
   return http.json(withQuery(endpoint + 'getagenttask', { agentTaskId }), agentTaskSchema, { signal });
 }
 
-export function saveAgentStageReview(http: HttpClientManager, body: {
-  runId: string; resultId: string; previousReviewId: string; answers: string[]; feedback: string; approve?: boolean; deploymentResolution?: string;
-  skipTestingReason?: string; latestTestingRunId?: string;
+export async function setAgentTaskDocumentActive(http: HttpClientManager, agentTaskId: string, documentObjectId: string,
+  isActive: boolean, signal: AbortSignal) {
+  const result = await http.json(withQuery(endpoint + 'setagenttaskdocumentactive', { agentTaskId, documentObjectId, isActive: String(isActive) }),
+    z.object({ success: z.boolean(), message: z.string().nullish() }), { method: 'POST', signal });
+  confirmCommand(result);
+}
+
+export function saveAgentCodingStageReview(http: HttpClientManager, body: {
+  runId: string; resultId: string; previousReviewId: string; answers: string[]; feedback: string;
+  decision: z.infer<typeof decision>;
+  skipTesting?: boolean; latestTestingRunId?: string;
 }) {
   return http.json(endpoint + 'saveagentstagereview', stageReviewSchema, { method: 'POST', body });
 }
@@ -186,15 +194,13 @@ export type CodingContext = {
   previousDevelopmentRevision?: string;
   revertPreviousChanges?: boolean;
   revisionReviewId?: string;
-  predecessorApprovalId?: string;
+  predecessorReviewId?: string;
   agentTaskId?: string;
   productKeyName: string;
   productVersion: string;
-  taskId: string;
   predecessorRunId?: string;
   predecessorResultId?: string;
-  revision?: string;
-  documentVersions?: DocumentVersionPin[];
+  baseRevision?: string;
 };
 
 export type CommandDraft = { instructions: string } & (
@@ -205,7 +211,7 @@ export type CommandDraft = { instructions: string } & (
 export function submitAgentCommand(http: HttpClientManager, requestKey: string, draft: CommandDraft) {
   const coding = draft.type === agentCommand.coding ? {
     agentDefinitionKey: draft.agent,
-    taskContext: { ...draft.context, taskId: draft.context.taskId || undefined },
+    taskContext: draft.context,
   } : {};
   return http.json(endpoint + 'submitagentcommand', runSchema,
     { method: 'POST', body: { contractVersion: 1, inputSchemaVersion: 'v1', requestKey, instructions: draft.instructions, ...coding } });
@@ -240,7 +246,7 @@ export function createRunHistoryLoader(http: HttpClientManager, runId: string) {
         return detail;
       }
       // Initial responses contain only the newest page. Recover older action starts before saving the cursor.
-      if (cursor === undefined && detail.run.commandType === agentCommand.coding &&
+      if (cursor === undefined && detail.run.agentTaskType === agentCommand.coding &&
         BigInt(detail.historyCursor.split(':')[1]) > BigInt(detail.history.length)) {
         cursor = '0:0';
         continue;
@@ -269,10 +275,11 @@ export function getCodingChanges(http: HttpClientManager, runId: string, signal:
 }
 
 export function reviewCodingAssignment(http: HttpClientManager, run: AgentRun, review: z.infer<typeof reviewSchema>,
-  action: ReviewAction) {
-  const { assignmentBranch, versionBranch, assignmentRevision, versionRevision } = review;
+  action: ReviewAction, verifyMergeRunId?: string) {
+  const { assignmentBranch, versionBranch, resultRevision, versionRevision } = review;
   return http.json(endpoint + action.toLowerCase(), runSchema, { method: 'POST', body: {
-    runId: run.runId, expectedRevision: run.stateRevision, assignmentBranch, versionBranch, assignmentRevision, versionRevision,
+    runId: run.runId, expectedRevision: run.stateRevision, assignmentBranch, versionBranch, resultRevision, versionRevision,
+    ...(verifyMergeRunId ? { verifyMergeRunId } : {}),
   } });
 }
 
