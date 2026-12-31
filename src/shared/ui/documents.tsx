@@ -166,7 +166,7 @@ export function ObjectDocuments({ operations, allow, onClose, onChanged, selecti
             {allow.setActive && <Button disabled={pending} onClick={() => toggleActive(row)}>
               {t(row.isActive ? 'Common.DeactivateDocument' : 'Common.ActivateDocument')}
             </Button>}
-          </>
+          </>}
           {versioned && !!row.versions?.length && <select aria-label={core('Version') + ' ' + row.documentName}
             className="max-w-full rounded border bg-background text-sm" disabled={pending}
             value={currentVersion(row) ?? ''} onChange={event => {
