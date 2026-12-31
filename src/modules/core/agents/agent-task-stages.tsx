@@ -110,19 +110,21 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
   const latestArchitecture = current.latestArchitecture;
   const approved = (item?: AgentCommandDetail) => !checkingApprovals && !!item && !blockedRuns[item.run.runId] &&
     !!reviewFor(item)?.approved && !hasUnansweredQuestions(reviewFor(item));
-  const planOutdated = !!plan && (!!plan.outdated || (!!analysis &&
-    plan.predecessorReviewId !== reviewFor(analysis)?.reviewId) || !!latestAnalysis &&
-    (plan.predecessorRunId !== latestAnalysis.runId || plan.predecessorResultId !== latestAnalysis.resultId));
-  const developmentOutdated = !!development && (!!development.outdated || planOutdated ||
-    (!!plan && development.predecessorReviewId !== reviewFor(plan)?.reviewId) || (!!latestArchitecture &&
-    (development.predecessorRunId !== latestArchitecture.runId ||
-      development.predecessorResultId !== latestArchitecture.resultId)));
+  function stageOutdated(item: AgentCommandDetail | undefined, source: AgentCommandDetail | undefined,
+    latest: AgentCommandDetail['latestDevelopment'], sourceOutdated = false) {
+    if (!item) return false;
+    if (item.outdated) return true;
+    if (item.predecessorRunId == null && item.predecessorResultId == null) return false;
+    if (!item.predecessorRunId || !item.predecessorResultId || sourceOutdated) return true;
+    if (latest && (item.predecessorRunId !== latest.runId || item.predecessorResultId !== latest.resultId)) return true;
+    if (!source && earlier.state !== 'loading') return true;
+    if (source && item.predecessorReviewId !== reviewFor(source)?.reviewId) return true;
+    return item.run.codingStage === 'Testing' && (!latest || item.baseRevision !== latest.resultRevision);
+  }
+  const planOutdated = stageOutdated(plan, analysis, latestAnalysis);
+  const developmentOutdated = stageOutdated(development, plan, latestArchitecture, planOutdated);
   const testing = stageDetail(3);
-  const testingOutdated = !!testing && (!!testing.outdated || developmentOutdated ||
-    testing.predecessorRunId !== current.latestDevelopment?.runId ||
-    testing.predecessorResultId !== current.latestDevelopment?.resultId ||
-    testing.predecessorReviewId !== reviewFor(development)?.reviewId ||
-    testing.baseRevision !== current.latestDevelopment?.resultRevision);
+  const testingOutdated = stageOutdated(testing, development, current.latestDevelopment, developmentOutdated);
   const deployed = currentStage === 4 ? current : undefined;
   const skipped = testing?.run.state === agentState.skipped;
   const deploySource = testing;
