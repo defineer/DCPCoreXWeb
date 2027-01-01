@@ -8,7 +8,7 @@ const event = (reasonCode: string, attemptId = '9007199254740993'): AgentRunHist
   reasonCode, attemptId, eventType: 'CodingProgress', stateRevision: '4', occurredAtUtc: stamp,
 });
 const detail = (history: AgentRunHistory[]): AgentCommandDetail => ({
-  run: { runId: '8', state: 'Running', stateRevision: '4', commandType: 'CodingCommand', acceptedAtUtc: stamp },
+  run: { runId: '8', state: 'Running', stateRevision: '4', agentTaskType: 'CodingTask', acceptedAtUtc: stamp },
   history,
 });
 

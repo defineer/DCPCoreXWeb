@@ -18,6 +18,10 @@ import { AgentStageAttachments } from './agent-stage-attachments';
 import { AgentStageReview, hasUnansweredQuestions } from './agent-stage-review';
 import { useAgentDetailResource } from './use-agent-detail-resource';
 
+const stageFailures = new Set([
+  'CodingWorkspaceFailed', 'CodingProviderStartFailed', 'CodingProviderTurnFailed', 'CodingPrerequisiteFailed', 'CodingToolFailed',
+]);
+
 export function agentStageIndex(codingStage: string | null | undefined) {
   return stages.findIndex(stage => stage.key === (codingStage === 'DeploymentPlanning' ? 'Deployment' : codingStage));
 }
@@ -32,11 +36,12 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
   renderDetails: (detail: AgentCommandDetail) => ReactNode;
 }) {
   const { http } = useSession();
-  const { t, error: errorMessage } = useGlobalization();
+  const { t, number, error: errorMessage } = useGlobalization();
   const navigate = useNavigate();
   const id = useId();
   const currentStage = agentStageIndex(current.run.codingStage);
   const [selected, setSelected] = useState(currentStage);
+  const [retryRunId, setRetryRunId] = useState<string>();
   const [testingDraft, setTestingDraft] = useState<string>();
   const [explorer, setExplorer] = useState<string>();
   const [approvalSlot, setApprovalSlot] = useState<HTMLSpanElement | null>(null);
@@ -137,6 +142,8 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
   if (planning?.latestRun && BigInt(planning.latestRun.runId) > BigInt(summaries[4]?.latestRun?.runId ?? '0'))
     summaries[4] = planning;
   const attempt = summaries[selected]?.latestRun;
+  const failure = attempt?.state === agentState.failed && attempt.outcomeCode && stageFailures.has(attempt.outcomeCode)
+    ? attempt.outcomeCode : undefined;
   const pendingStage = summaries.findIndex((stage, index) => index < selected && stage?.hasPendingRun);
   const analysisPending = !!summaries[0]?.hasPendingRun;
   const planPending = !!summaries[1]?.hasPendingRun;
@@ -194,6 +201,12 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
     !deployReady ? 'Approval' :
     !deploySource?.deploymentVersion || !deploySource.deploymentChoices?.length ? 'NotConfigured' : '';
   const latest = latestResults[selected];
+  const retry = failure && attempt?.runId === detail?.run.runId && !deploying && !outdated[selected] ? detail : undefined;
+  const canRetry = !!retry && canStartStage && !stageRunning && !checkingApprovals &&
+    (selected === 3 ? !!retry.testingOptions : !!retry.instructions) &&
+    (selected !== 2 || (retry.previousDevelopmentRunId ?? undefined) === previous?.runId) &&
+    (selected === 0 || (selected === 1 ? canDesign : selected === 2 ? canGenerate : canTest)) &&
+    !current.taskStages?.some(stage => stage.hasPendingRun) && !submitting;
   const canApprove = !deploying && canStartStage && detail?.run.state === agentState.completed && !outdated[selected] &&
     detail.run.runId === latest?.runId && detail.resultId === latest?.resultId &&
     (selected === 0 || (selected === 1 ? canDesign : selected === 2 ? canGenerate : canTest && verdict === 'Passed'));
@@ -260,6 +273,43 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
       agentTaskId: taskId, revisionRunId: detail.run.runId, revisionReviewId: snapshot.reviewId,
       ...(selected === 1 && planSource ? { analysisRunId: planSource.runId, analysisResultId: planSource.resultId } : {}),
     }));
+  }
+
+  async function retryStage() {
+    if (!retry || !canRetry || retryRunId !== retry.run.runId || sending.current ||
+      !retry.run.productKeyName || !retry.run.productVersion) return;
+    const identity = 'retry/' + retry.run.runId;
+    const key = submission.current?.identity === identity ? submission.current.key : crypto.randomUUID();
+    submission.current = { identity, key };
+    sending.current = true;
+    setSubmitting(true);
+    try {
+      const run = await submitAgentCommand(http, key, {
+        type: agentCommand.coding, agent: stages[selected].role,
+        instructions: selected === 3 ? 'Verify the approved Developer result.' : retry.instructions ?? '',
+        context: {
+          agentTaskId: taskId, productKeyName: retry.run.productKeyName, productVersion: retry.run.productVersion,
+          predecessorRunId: retry.predecessorRunId ?? undefined, predecessorResultId: retry.predecessorResultId ?? undefined,
+          predecessorReviewId: retry.predecessorReviewId ?? undefined, revisionReviewId: retry.revisionReviewId ?? undefined,
+          baseRevision: selected >= 2 ? retry.baseRevision ?? undefined : undefined,
+          previousDevelopmentRunId: retry.previousDevelopmentRunId ?? undefined,
+          previousDevelopmentRevision: retry.previousDevelopmentRunId ? previous?.resultRevision ?? undefined : undefined,
+          revertPreviousChanges: retry.revertPreviousChanges, testingOptions: retry.testingOptions ?? undefined,
+        },
+      });
+      if (submission.current?.key !== key) return;
+      submission.current = undefined;
+      setRetryRunId(undefined);
+      toast.success(t('Agent.Command.Submitted'));
+      navigate(withQuery('/agentexecutiondetail', { runId: run.runId }));
+    } catch (error) {
+      if (submission.current?.key !== key) return;
+      toast.error(errorMessage(error, true));
+      refresh();
+    } finally {
+      sending.current = false;
+      setSubmitting(false);
+    }
   }
 
   async function submitTesting(options: TestingOptions) {
@@ -387,6 +437,12 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
               <div className="flex gap-1.5"><dt className="font-bold">{t('Status', undefined, 'Core')}</dt>
                 <dd>{t('Agent.Execution.State.' + detail.run.state)}</dd>
               </div>
+              <div className="flex gap-1.5"><dt className="font-bold">{t('Agent.Command.InputTokens')}</dt>
+                <dd>{detail.run.inputTokens == null ? '—' : number.format(BigInt(detail.run.inputTokens))}</dd>
+              </div>
+              <div className="flex gap-1.5"><dt className="font-bold">{t('Agent.Command.OutputTokens')}</dt>
+                <dd>{detail.run.outputTokens == null ? '—' : number.format(BigInt(detail.run.outputTokens))}</dd>
+              </div>
               {review && <div className="flex gap-1.5">
                 <dt className="font-bold">{t('Agent.Changes.Approval')}</dt>
                 <dd>{t(review.approved ? 'Agent.StageReview.Approved' : 'Agent.StageReview.Unapproved')}</dd>
@@ -395,17 +451,20 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
           </dl>
         </div>
         <div className="flex flex-wrap gap-2">
-          {showAnalysisAction && <Button variant="primary" onClick={openAnalysis}>
+          {retry && canSubmit && <Button variant="primary" disabled={!canRetry} onClick={() => setRetryRunId(retry.run.runId)}>
+            {t('Agent.Task.RetryStage')}
+          </Button>}
+          {showAnalysisAction && !retry && <Button variant="primary" onClick={openAnalysis}>
             {planSource ? t('Agent.Task.UpdateAction', { action: analysisLabel }) : analysisLabel}
           </Button>}
-          {showDesignAction && <Button variant="primary" disabled={!canDesign} onClick={openPlan}>
+          {showDesignAction && !retry && <Button variant="primary" disabled={!canDesign} onClick={openPlan}>
             {designLabel}
           </Button>}
-          {showGenerateAction &&
+          {showGenerateAction && !retry &&
             <Button variant="primary" disabled={!canGenerate} onClick={openGenerate}>
             {t('Agent.Task.Generate')}
           </Button>}
-          {showTestAction && <Button variant="primary" disabled={!canTest || submitting || !!(testing && blockedRuns[testing.run.runId])}
+          {showTestAction && !retry && <Button variant="primary" disabled={!canTest || submitting || !!(testing && blockedRuns[testing.run.runId])}
             onClick={() => setTestingDraft(testScope)}>
             {t('Agent.Task.StartTesting')}
           </Button>}
@@ -415,7 +474,7 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
           {selected === 3 && explorerRun && <Button onClick={() => setExplorer(explorerRun)}>{t('Testing.Explore')}</Button>}
           {selected === 3 && testing?.answer && currentTesting && (verdict === 'Failed' || verdict === 'Blocked' || !verdict) && canGenerate &&
             <Button onClick={() => setSelected(2)}>{t('Agent.Task.ReturnDevelopment')}</Button>}
-          {deploying && canSubmit && deploySource && <DeployDialog testing={deploySource} blocked={deployBlocked} refresh={refresh}
+          {deploying && canSubmit && deploySource && <DeployDialog testing={deploySource} blocked={deployBlocked} refresh={refresh} retry={!!failure}
             plan={deployed} outdated={!!outdated[selected] || attempt?.runId !== deployed?.run.runId} />}
           <span className="contents" ref={setApprovalSlot} />
           {detail && <Button onClick={() => setDetailsOpen(true)}>{t('Common.Details')}</Button>}
@@ -423,6 +482,7 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
         </div>
       </header>
       <div className="grid gap-3 p-3">
+        {failure && <p role="alert" className="break-words text-sm text-destructive">{t('Agent.Task.' + failure)}</p>}
         {detail?.run.state === agentState.waitingForExecutor && detail.run.outcomeCode === agentReason.defaultExecutorInvalid &&
           <p role="status" className="break-words text-sm">{t('Agent.Reason.' + agentReason.defaultExecutorInvalid)}</p>}
         {(selected === 3 || deploying) && skipped && <p role="status" className="break-words text-sm">
@@ -508,6 +568,23 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
         canGenerate={current.canGenerateTests === true} pending={submitting} current={canTest && testingDraft === testScope}
         onClose={() => { if (!sending.current) setTestingDraft(undefined); }} onSubmit={options => void submitTesting(options)} />}
       {explorer && <TestingResultExplorer taskId={taskId} initialRunId={explorer} onClose={() => setExplorer(undefined)} />}
+      {retry && retryRunId === retry.run.runId && <Modal title={t('Agent.Task.RetryStage')}
+        onClose={() => { if (!sending.current) setRetryRunId(undefined); }}>
+        <div className="grid gap-3">
+          <p>{t('Agent.Task.RetryConfirm')}</p>
+          <p className="break-all">{stageLabel(selected)} · #{retryRunId}</p>
+          {retry.baseRevision && <p className="break-all">{t('Agent.Execution.Revision')} · {retry.baseRevision}</p>}
+          {selected === 2 && <div className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-sm">{plan?.answer}</div>}
+          {retry.revisionReviewId && retry.appliedStageReview?.feedback && <PageGroup title={t('Agent.StageReview.Feedback')}>
+            <p className="whitespace-pre-wrap break-words">{retry.appliedStageReview.feedback}</p>
+          </PageGroup>}
+          {retry.revertRevision ? <p className="break-all">{t('Agent.Execution.Revision')} · {retry.revertRevision}</p>
+            : retry.revertPreviousChanges && <p>{t('Agent.Task.RevertHint')}</p>}
+          <Button variant="primary" disabled={!canRetry} onClick={retryStage}>
+            {t(selected === 2 ? 'Agent.Task.SubmitGenerate' : 'Agent.Task.RetryStage')}
+          </Button>
+        </div>
+      </Modal>}
       {skipDraft && canSkip && skipDraft.scope === testScope && <Modal title={t('Agent.Task.SkipTesting')}
         onClose={() => { if (!sending.current) setSkipDraft(undefined); }}>
         <div className="grid gap-3">

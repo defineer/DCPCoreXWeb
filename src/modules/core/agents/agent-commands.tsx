@@ -211,7 +211,7 @@ function useCommandLabels() {
 export function AgentExecutionList() {
   const { http } = useSession();
   const { canPage } = useWorkspace();
-  const { t, date } = useGlobalization();
+  const { t, date, number } = useGlobalization();
   const navigate = useNavigate();
   const allowed = useAgentPageAccess(agentPages.list);
   const [cursors, setCursors] = useState<string[]>([]);
@@ -230,6 +230,10 @@ export function AgentExecutionList() {
     { key: 'version', title: t('Agent.Command.Version'), render: run => run.productVersion ?? '—' },
     { key: 'task', title: t('Agent.Command.Task'), render: run => run.agentTaskId ?? '—' },
     { key: 'duration', title: t('Agent.Command.Duration'), render: duration },
+    { key: 'inputTokens', title: t('Agent.Command.InputTokens'), numeric: true,
+      render: run => run.inputTokens == null ? '—' : number.format(BigInt(run.inputTokens)) },
+    { key: 'outputTokens', title: t('Agent.Command.OutputTokens'), numeric: true,
+      render: run => run.outputTokens == null ? '—' : number.format(BigInt(run.outputTokens)) },
     { key: 'accepted', title: t('Agent.Execution.Accepted'), render: run => date(run.acceptedAtUtc) },
     { key: 'started', title: t('Agent.Execution.Started'), render: run => date(run.startedAtUtc) },
     { key: 'completed', title: t('Agent.Execution.Completed'), render: run => date(run.completedAtUtc) },
@@ -270,7 +274,7 @@ export function AgentExecutionList() {
 export function AgentExecutionDetail() {
   const { http, live } = useSession();
   const { canAction, canPage } = useWorkspace();
-  const { t, date } = useGlobalization();
+  const { t, date, number } = useGlobalization();
   const navigate = useNavigate();
   const allowed = useAgentPageAccess(agentPages.detail);
   const [query] = useSearchParams();
@@ -403,6 +407,8 @@ export function AgentExecutionDetail() {
         [t('Agent.Command.Type'), label(item.agentTaskType)],
         [t('Agent.Command.Agent'), label(item.agentDefinitionKey)],
         [t('Agent.Command.Duration'), duration(item)],
+        [t('Agent.Command.InputTokens'), item.inputTokens == null ? '—' : number.format(BigInt(item.inputTokens))],
+        [t('Agent.Command.OutputTokens'), item.outputTokens == null ? '—' : number.format(BigInt(item.outputTokens))],
         [t('Agent.Execution.Reason'), reasonLabel(item.outcomeCode)],
         [t('Agent.Execution.Accepted'), date(item.acceptedAtUtc)],
         [t('Agent.Execution.Started'), date(item.startedAtUtc)],

@@ -21,6 +21,8 @@ const runSchema = z.object({
   acceptedAtUtc: z.string(),
   startedAtUtc: z.string().nullish(),
   completedAtUtc: z.string().nullish(),
+  inputTokens: unsignedId.nullish(),
+  outputTokens: unsignedId.nullish(),
   outcomeCode: z.string().nullish(),
 });
 const historySchema = z.object({

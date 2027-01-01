@@ -9,8 +9,8 @@ import { agentCommand, agentRole, agentState } from './agent-constants';
 import { submitAgentCommand, type AgentCommandDetail } from './agent-command-api';
 import { identifier } from './deployment-settings';
 
-export function DeployDialog({ testing, blocked, refresh, plan, outdated }: {
-  plan?: AgentCommandDetail; outdated: boolean;
+export function DeployDialog({ testing, blocked, refresh, plan, outdated, retry }: {
+  plan?: AgentCommandDetail; outdated: boolean; retry: boolean;
   testing: AgentCommandDetail; blocked: string; refresh: () => void;
 }) {
   const { t, error } = useGlobalization();
@@ -74,7 +74,7 @@ export function DeployDialog({ testing, blocked, refresh, plan, outdated }: {
     <Button variant="primary" disabled={!!blocked || pending} onClick={() => {
       setFailure('');
       setDraft({ source: testing, name: '', release: '' });
-    }}>{label('Prepare')}</Button>
+    }}>{retry ? t('Agent.Task.RetryStage') : label('Prepare')}</Button>
     {reviewed && (invalid ? <p role="status">{label('Expired')}</p> :
       <Button disabled={!!blocked || pending} onClick={() => {
         setFailure('');
