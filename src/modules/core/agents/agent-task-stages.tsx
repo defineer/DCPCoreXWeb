@@ -20,6 +20,7 @@ import { useAgentDetailResource } from './use-agent-detail-resource';
 
 const stageFailures = new Set([
   'CodingWorkspaceFailed', 'CodingProviderStartFailed', 'CodingProviderTurnFailed', 'CodingPrerequisiteFailed', 'CodingToolFailed',
+  'CodingRedundantLookup',
 ]);
 
 export function agentStageIndex(codingStage: string | null | undefined) {

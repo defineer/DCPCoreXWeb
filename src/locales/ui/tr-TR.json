@@ -218,6 +218,7 @@
   "Agent.Task.DesignSolution": "Çözümü Tasarla",
   "Agent.Task.Generate": "Geliştir",
   "Agent.Task.RetryStage": "Aşamayı Yeniden Dene",
+  "Agent.Task.CodingRedundantLookup": "Bir okuma veya arama tekrarlandığı için aşama durdu. Yeniden denemeden önce çalıştırma etkinliğini ve görev açıklamasının yeterli olup olmadığını kontrol edin.",
   "Agent.Task.CodingToolFailed": "Bir araç hata verdiği için aşama durdu. Yeniden denemeden önce çalıştırma etkinliğini inceleyip sorunu giderin.",
   "Agent.Task.RetryConfirm": "Bu aşamayı aynı talimatlar ve onaylarla yeniden başlatın. Yalnızca doğrulanmış sürümler korunur.",
   "Agent.Task.CodingWorkspaceFailed": "Çalışma alanı hazırlanamadı. Yeniden denemeden önce depo erişimini, atanan sürümü ve çalışma alanı izinlerini kontrol edin.",

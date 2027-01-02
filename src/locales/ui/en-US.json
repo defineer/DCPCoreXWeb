@@ -218,6 +218,7 @@
   "Agent.Task.DesignSolution": "Design Solution",
   "Agent.Task.Generate": "Generate",
   "Agent.Task.RetryStage": "Retry Stage",
+  "Agent.Task.CodingRedundantLookup": "The stage stopped after a repeated read or search. Review the run activity and check whether the assignment needs more detail before retrying.",
   "Agent.Task.CodingToolFailed": "A tool failed and this stage could not continue. Review the run activity and fix the problem before retrying.",
   "Agent.Task.RetryConfirm": "Start a new run of this stage with the same instructions and approvals. Only verified revisions carry forward.",
   "Agent.Task.CodingWorkspaceFailed": "Workspace preparation failed. Check repository access, the assigned revision and workspace permissions before retrying.",
