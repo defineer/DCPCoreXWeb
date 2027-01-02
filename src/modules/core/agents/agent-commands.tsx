@@ -22,7 +22,7 @@ import { CodexActivity, progressLabel } from './codex-activity';
 import { AgentTaskEntry } from './agent-task-entry';
 import { AgentTaskOverview } from './agent-task-overview';
 import { AgentTaskPicker } from './agent-task-picker';
-import { AgentTaskStages, agentStageIndex } from './agent-task-stages';
+import { AgentTaskStages, agentStageIndex, prerequisiteLabel } from './agent-task-stages';
 import { useAgentDetailResource } from './use-agent-detail-resource';
 import { useCodingRepositories } from './coding-repository-api';
 import { CodingChanges } from './coding-changes';
@@ -393,7 +393,9 @@ export function AgentExecutionDetail() {
     { key: 'time', title: t('Agent.Execution.Time'), render: item => date(item.occurredAtUtc) },
     { key: 'revision', title: t('Agent.Execution.Revision'), render: item => item.stateRevision },
     { key: 'reason', title: t('Agent.Execution.Reason'), render: item =>
-      item.eventType === codingProgressEvent ? progressLabel(item.reasonCode, t) : reasonLabel(item.reasonCode) },
+      item.eventType === codingProgressEvent
+        ? prerequisiteLabel(item.reasonCode, t) ?? progressLabel(item.reasonCode, t)
+        : reasonLabel(item.reasonCode) },
   ];
   const linkedTaskId = run?.codingStage ? data?.agentTaskId : null;
   const staged = agentStageIndex(run?.codingStage) >= 0;

@@ -7,7 +7,7 @@ import { DefinitionList, PageGroup, StatusPanel } from '@/shared/ui/page';
 import { Button, CheckField, Modal, TextAreaField } from '@/shared/ui/primitives';
 import { toast } from '@/shared/ui/toasts';
 import { activeAgentStates, createRunHistoryLoader, saveAgentCodingStageReview, submitAgentCommand, type AgentCommandDetail, type AgentCodingStageReviewView, type TestingOptions } from './agent-command-api';
-import { agentCommand, agentRole, agentState, agentReason, stages } from './agent-constants';
+import { agentCommand, agentRole, agentState, agentReason, codingProgressEvent, stages } from './agent-constants';
 
 import { DeploymentResult, RunStatus } from './deployment-result';
 import { DeployDialog } from './deploy-dialog';
@@ -22,6 +22,11 @@ const stageFailures = new Set([
   'CodingWorkspaceFailed', 'CodingProviderStartFailed', 'CodingProviderTurnFailed', 'CodingPrerequisiteFailed', 'CodingToolFailed',
   'CodingRedundantLookup',
 ]);
+
+export function prerequisiteLabel(reason: string | null | undefined, t: ReturnType<typeof useGlobalization>['t']) {
+  const match = /^(Missing|AccessDenied|Unavailable):([^:]+)$/.exec(reason ?? '');
+  return match ? t('Agent.Task.Prerequisite' + match[1], { resource: match[2] }) : undefined;
+}
 
 export function agentStageIndex(codingStage: string | null | undefined) {
   return stages.findIndex(stage => stage.key === (codingStage === 'DeploymentPlanning' ? 'Deployment' : codingStage));
@@ -145,6 +150,9 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
   const attempt = summaries[selected]?.latestRun;
   const failure = attempt?.state === agentState.failed && attempt.outcomeCode && stageFailures.has(attempt.outcomeCode)
     ? attempt.outcomeCode : undefined;
+  const prerequisite = failure === 'CodingPrerequisiteFailed' && detail && detail.run.runId === attempt?.runId
+    ? detail.history.find(item => item.eventType === codingProgressEvent && item.stateRevision === detail.run.stateRevision)
+    : undefined;
   const pendingStage = summaries.findIndex((stage, index) => index < selected && stage?.hasPendingRun);
   const analysisPending = !!summaries[0]?.hasPendingRun;
   const planPending = !!summaries[1]?.hasPendingRun;
@@ -483,7 +491,9 @@ export function AgentTaskStages({ current, taskId, canSubmit, recovering, curren
         </div>
       </header>
       <div className="grid gap-3 p-3">
-        {failure && <p role="alert" className="break-words text-sm text-destructive">{t('Agent.Task.' + failure)}</p>}
+        {failure && <p role="alert" className="break-words text-sm text-destructive">
+          {prerequisiteLabel(prerequisite?.reasonCode, t) ?? t('Agent.Task.' + failure)}
+        </p>}
         {detail?.run.state === agentState.waitingForExecutor && detail.run.outcomeCode === agentReason.defaultExecutorInvalid &&
           <p role="status" className="break-words text-sm">{t('Agent.Reason.' + agentReason.defaultExecutorInvalid)}</p>}
         {(selected === 3 || deploying) && skipped && <p role="status" className="break-words text-sm">
